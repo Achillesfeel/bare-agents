@@ -1,0 +1,14 @@
+{
+  "name": "bare-agents",
+  "owner": {
+    "name": "Achillesfeel"
+  },
+  "description": "bare-agents: cheap headless Claude agent fan-outs.",
+  "plugins": [
+    {
+      "name": "bare-agents",
+      "source": "./",
+      "description": "Fire many bare headless Claude agents at once, at a few thousand tokens each instead of ~43k. Readers have no tools and work on small slices of code or documents. Doers get only the tools and skills you name, run tests and fix things in their own folders. Run them in parallel or staged model to model; every answer is checked. Typed only: /bare-agents."
+    }
+  ]
+}

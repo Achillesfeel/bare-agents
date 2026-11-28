@@ -1,0 +1,107 @@
+"""Offline tests for run_tool_worker.py. No worker is started.
+Run with: python3 -m pytest -q test_run_tool_worker.py
+"""
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("run_tool_worker", Path(__file__).with_name("run_tool_worker.py"))
+tw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tw)
+
+
+def test_command_is_bare_and_keeps_permission_checks():
+    cmd = tw.worker_cmd("sonnet", ["Bash", "Read"], False, 2.0, 50, "medium")
+    assert "--dangerously-skip-permissions" not in cmd and "--allow-dangerously-skip-permissions" not in cmd
+    assert cmd[cmd.index("--tools") + 1] == cmd[cmd.index("--allowedTools") + 1] == "Bash,Read"
+    assert cmd[cmd.index("--setting-sources") + 1] == "" and "--disable-slash-commands" in cmd
+    assert cmd[cmd.index("--mcp-config") + 1] == '{"mcpServers":{}}' and "--strict-mcp-config" in cmd
+    assert cmd[cmd.index("--effort") + 1] == "medium" and cmd[cmd.index("--max-budget-usd") + 1] == "2.0"
+
+
+def test_skills_on_loads_project_skills_and_adds_the_skill_tool():
+    tools = tw.tool_list("Bash,Read", True)
+    assert tools[0] == "Skill"
+    cmd = tw.worker_cmd("haiku", tools, True, 1.0, 10)
+    assert cmd[cmd.index("--setting-sources") + 1] == "project" and "--disable-slash-commands" not in cmd
+    assert "--effort" not in cmd
+
+
+def test_empty_tool_list_points_to_run_worker():
+    with pytest.raises(ValueError, match="run_worker.py"):
+        tw.tool_list(" , ", False)
+
+
+def _main(monkeypatch, capsys, *argv):
+    monkeypatch.setattr(sys, "argv", ["run_tool_worker.py", *argv])
+    monkeypatch.setattr(tw.shutil, "which", lambda name: "/usr/bin/claude")
+    try:
+        code = tw.main()
+    except SystemExit as exc:
+        code = exc.code
+    return code, capsys.readouterr().err
+
+
+def _base(tmp_path, n=1):
+    (tmp_path / "t.md").write_text("Work in {DIR} ({NAME})")
+    dirs = []
+    for i in range(n):
+        d = tmp_path / f"w{i}"
+        d.mkdir()
+        dirs.append(str(d))
+    return ["--prompt-file", str(tmp_path / "t.md"), "--dirs", *dirs, "--model", "sonnet",
+            "--tools", "Bash", "--budget-usd", "1", "--jobs", "2"]
+
+
+def test_budget_and_model_are_required(monkeypatch, capsys, tmp_path):
+    base = _base(tmp_path)
+    no_budget = [x for i, x in enumerate(base) if x != "--budget-usd" and base[i - 1] != "--budget-usd"]
+    assert _main(monkeypatch, capsys, *no_budget)[0] == 2
+    code, err = _main(monkeypatch, capsys, *[("gpt-4" if x == "sonnet" else x) for x in base])
+    assert code == 2 and "choose a worker model" in err
+
+
+def test_heavy_probe_starts_no_worker(monkeypatch, capsys, tmp_path):
+    started = []
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 43000, "cost_usd": 0.1})
+    monkeypatch.setattr(tw, "run_one", lambda *a, **k: started.append(a))
+    code, err = _main(monkeypatch, capsys, *_base(tmp_path))
+    assert code == 12 and not started and "43000" in err
+
+
+def test_many_folders_need_a_confirmed_count(monkeypatch, capsys, tmp_path):
+    code, err = _main(monkeypatch, capsys, *_base(tmp_path, 11))
+    assert code == 5 and "--confirm-count 11" in err
+
+
+def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
+    seen = []
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+
+    def fake_run(cmd, cwd=None, **k):
+        seen.append((cmd[-1], Path(cwd).name))
+        reply = {"is_error": False, "result": "VERDICT: WORKS", "num_turns": 3, "total_cost_usd": 0.5}
+        return type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 0})()
+
+    monkeypatch.setattr(tw.subprocess, "run", fake_run)
+    out = tmp_path / "o.jsonl"
+    code, err = _main(monkeypatch, capsys, *_base(tmp_path, 2), "--out", str(out))
+    assert code == 0 and len(seen) == 2
+    assert all(name in prompt and "{DIR}" not in prompt for prompt, name in seen)
+    rows = [json.loads(l) for l in out.read_text().splitlines()]
+    assert all(r["ok"] and r["report"] == "VERDICT: WORKS" for r in rows)
+    assert (tmp_path / "w0" / "result.json").is_file()
+
+
+def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+    reply = {"is_error": True, "subtype": "error", "result": "You've hit your usage limit"}
+    monkeypatch.setattr(tw.subprocess, "run",
+                        lambda *a, **k: type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 1})())
+    base = _base(tmp_path, 3)
+    base[base.index("--jobs") + 1] = "1"
+    code, err = _main(monkeypatch, capsys, *base)
+    assert code == 11 and "stopped on a limit" in err
