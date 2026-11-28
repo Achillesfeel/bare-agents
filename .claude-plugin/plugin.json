@@ -1,9 +1,9 @@
 {
   "name": "bare-agents",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fire many bare headless Claude agents at once, at a few thousand tokens each instead of ~43k. Readers have no tools and work on small slices of code or documents. Doers get only the tools and skills you name, run tests and fix things in their own folders. Run them in parallel or staged model to model; every answer is checked. Typed only: /bare-agents.",
   "author": {
-    "name": "Achillesfeel"
+    "name": "Datasets Frontier"
   },
   "repository": "https://github.com/Achillesfeel/bare-agents",
   "keywords": [

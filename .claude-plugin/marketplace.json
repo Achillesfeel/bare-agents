@@ -1,14 +1,22 @@
 {
   "name": "bare-agents",
   "owner": {
-    "name": "Achillesfeel"
+    "name": "Datasets Frontier"
   },
-  "description": "bare-agents: cheap headless Claude agent fan-outs.",
+  "description": "bare-agents and prefetch: cheap headless Claude agent fan-outs, and the parallel GitHub reads that feed them. Install either alone, or both.",
   "plugins": [
     {
       "name": "bare-agents",
       "source": "./",
       "description": "Fire many bare headless Claude agents at once, at a few thousand tokens each instead of ~43k. Readers have no tools and work on small slices of code or documents. Doers get only the tools and skills you name, run tests and fix things in their own folders. Run them in parallel or staged model to model; every answer is checked. Typed only: /bare-agents."
+    },
+    {
+      "name": "prefetch",
+      "source": {
+        "source": "github",
+        "repo": "Achillesfeel/prefetch"
+      },
+      "description": "Prefetch many independent GitHub reads at once: parallel read-only gh api GET requests with rate-limit retries, paging, a size cap, a deadline and streamed rows, plus a local-git recipe for commit metadata that never fetches. Fetch first, then work."
     }
   ]
 }

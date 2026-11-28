@@ -1,6 +1,6 @@
 ---
 name: bare-agents
-description: "User-invoked only: run only when the user types /bare-agents or asks for bare agents (formerly slicing-code-context) by name; never start it on your own. Fires many bare headless Claude agents at once: read-only workers on small slices of code or documents (about 1,550 tokens plus the slice, no tools), or doing workers with chosen tools and skills (from about 6,000 tokens) that run tests, build and fix things in their own folders; in parallel or staged model to model, then checks what comes back. A fast, cheap way to run code analysis, debugging, speed reviews, stress tests, live skill testing or any job that splits into small independent units."
+description: "User-invoked only: run only when the user types /bare-agents or asks for bare agents by name; never start it on your own. Fires many bare headless Claude agents at once: read-only workers on small slices of code or documents (about 1,550 tokens plus the slice, no tools), or doing workers with chosen tools and skills (from about 6,000 tokens) that run tests, build and fix things in their own folders; in parallel or staged model to model, then checks what comes back. A fast, cheap way to run code analysis, debugging, speed reviews, stress tests, live skill testing or any job that splits into small independent units."
 disable-model-invocation: true
 ---
 
@@ -84,6 +84,15 @@ one and prove it with a test that fails before and passes after. Re-check fixes
 with a stronger model before accepting them. Confirmed:
 - A 131-line Python CLI and its SKILL.md: haiku, one function per slice; real
   faults found, fixes applied and proven by tests.
+- The prefetch helper's 22 known faults: 15 haiku and 15 sonnet workers at
+  medium effort, one fault each ($0.06 and $0.72). All 30 proposals passed a
+  targeted check; one per fault was merged by hand, mostly sonnet's.
+- Script bugs in ten design-pack skills that live testing had left open: two
+  opus doers, skill-creator on, six tools, medium effort, one folder each
+  ($11.03, 84 and 105 turns). Both reproduced each bug first, proved each fix
+  with a test that failed before, and found more of the same kind. Merge doers'
+  changes file by file: copying whole folders let one agent's untouched copy
+  overwrite the other's fixes.
 
 **Speed.** One function per slice; ask for slow patterns (repeated work, needless
 I/O, blocking waits) and a faster version. You benchmark before accepting any.

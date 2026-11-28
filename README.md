@@ -17,6 +17,8 @@ Both launchers start a probe agent first, and start no agents if it loads too mu
 /plugin install bare-agents@bare-agents
 ```
 
+This marketplace also lists [prefetch](https://github.com/Achillesfeel/prefetch), so the pair installs from one place: add `/plugin install prefetch@bare-agents`. Each [release](https://github.com/Achillesfeel/bare-agents/releases) also has a source zip.
+
 ## What it is good for
 
 - **Code slicing.** Cut a codebase into small units and give each to its own reader: "what is wrong in this function", "is this doc true to this code", "propose the smallest fix". Hundreds of reads cost cents.
@@ -38,12 +40,13 @@ The skill keeps a **Playbook**. After each run you confirm was useful, Claude ad
 If a job starts with a huge pull or read from GitHub (many files, commits or API pages), fetch it first with [prefetch](https://github.com/Achillesfeel/prefetch). Then slice what comes back for the agents. prefetch runs up to 16 `gh api` GET requests in parallel, keeps input order, retries rate limits, pages through lists, caps response size and streams each row as it finishes (`--jsonl`). Its local-git recipe reads commit metadata without fetching. The agents then spend their tokens on the work, not on fetching.
 
 ```
-/plugin marketplace add Achillesfeel/prefetch
-/plugin install prefetch@prefetch
+/plugin install prefetch@bare-agents
 ```
+
+prefetch also has its own repository and marketplace if you want it on its own.
 
 You need the `claude` CLI on PATH and Python 3.10+. Graph slices use Trailmark through `uv`, which asks before its first download. The skill is user-invoked only: it never starts on its own. How to use it, and a Playbook of confirmed runs, are in [skills/bare-agents/SKILL.md](skills/bare-agents/SKILL.md).
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT, copyright 2026 Datasets Frontier. See [LICENSE](LICENSE). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
