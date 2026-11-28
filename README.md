@@ -33,9 +33,14 @@ The skill keeps a **Playbook**. After each run you confirm was useful, Claude ad
 - **Prompt templates** for each type of work: which brief shape gets the most out of Haiku, Sonnet or Opus.
 - **Custom agents.** Whether a bare agent with its own system prompt, tools and skills can stand in for the custom agents you would build in the API console, run straight from Claude Code.
 
-## Pair it with a batch-read helper for big GitHub pulls
+## Pair it with prefetch for big GitHub pulls
 
-If a job starts with a huge pull or read from GitHub (many files, commits or API pages), fetch it first with a batch reader. Then slice what comes back for the agents. The author pairs it with the `batch-reads` skill from their `boost-task-helper` plugin, which is not yet public. It runs up to 16 `gh api` GET requests in parallel, keeps input order, retries rate limits, pages through lists and streams each row as it finishes. The agents then never spend tokens fetching.
+If a job starts with a huge pull or read from GitHub (many files, commits or API pages), fetch it first with [prefetch](https://github.com/Achillesfeel/prefetch). Then slice what comes back for the agents. prefetch runs up to 16 `gh api` GET requests in parallel, keeps input order, retries rate limits, pages through lists, caps response size and streams each row as it finishes (`--jsonl`). Its local-git recipe reads commit metadata without fetching. The agents then spend their tokens on the work, not on fetching.
+
+```
+/plugin marketplace add Achillesfeel/prefetch
+/plugin install prefetch@prefetch
+```
 
 You need the `claude` CLI on PATH and Python 3.10+. Graph slices use Trailmark through `uv`, which asks before its first download. The skill is user-invoked only: it never starts on its own. How to use it, and a Playbook of confirmed runs, are in [skills/bare-agents/SKILL.md](skills/bare-agents/SKILL.md).
 
