@@ -1,10 +1,28 @@
 ---
 name: bare-agents
-description: "User-invoked only: run only when the user types /bare-agents or asks for bare agents by name; never start it on your own. Fires many bare headless Claude agents at once: read-only workers on small slices of code or documents (about 1,550 tokens plus the slice, no tools), or doing workers with chosen tools and skills (from about 6,000 tokens) that run tests, build and fix things in their own folders; in parallel or staged model to model, then checks what comes back. A fast, cheap way to run code analysis, debugging, speed reviews, stress tests, live skill testing or any job that splits into small independent units."
-disable-model-invocation: true
+description: "Fires many bare headless Claude agents at once on the user's own plan: readers with no tools on small slices of code or documents (about 1,550 tokens each), or doers with only the tools and skills you name that run tests and fix things in their own folders; in parallel or staged model to model, every answer checked. Use when the user asks for many agents or workers at once, headless or bare Claude workers, a cheap model run over every file or function, or a fan-out to scan or review a codebase, hunt bugs, check docs against code or live-test skills. Not for one plan run task by task with in-session subagents (subagent-driven-development). Asks before it starts unless you named it."
 ---
 
 # Bare Agents
+
+## Before you start
+
+If the user typed `/bare-agents` or asked for bare agents by name, go straight on to
+[Plan the wave](#plan-the-wave).
+
+If you chose this skill yourself, ask first with AskUserQuestion, because it starts headless
+agents that spend the user's own plan usage, and a wave cannot be called back once it starts.
+Work out the numbers first and put them in the question:
+
+- **Run it**: start N agents on MODEL, J at a time. Cap: up to $X each and $Y in all for doers
+  (`--budget-usd`); one turn each for readers, about $Z in all going by the Playbook.
+- **Run the light version**: one or two agents on a sample of the units first, then ask again
+  before the rest.
+- **Not now**: carry on without it.
+
+With nobody to ask (a headless run), go on only when the task you were given names this skill.
+
+## How bare agents work
 
 **The idea.** A bare agent starts with almost nothing: its own short system
 prompt instead of Claude Code's, no MCP servers, none of the user's settings
@@ -108,12 +126,15 @@ Confirmed live: Debugger (sonnet, medium, two skills, five tools: 9,886 tokens a
 $0.08; it loaded both skills and proved the fix by putting the bug back). The rest are starting
 points: confirm each on a real job and add a line to the Playbook.
 
-## Before you start
+## Plan the wave
 
 Read the Playbook below. From the chat, work out what the user is after and
 offer a plan in a few lines: what to slice, which type of work, which model, how
-many workers at once, and what each will be asked. Wait for a yes. The Playbook
-is a starting guess, not a rule; choose what fits the job.
+many agents and how many at once, the cap per agent and in all, and what each
+will be asked. Wait for a yes, even when the user typed the command: the plan is
+where the spend is agreed. A yes to the question in [Before you start](#before-you-start)
+that already gave these numbers counts. The Playbook is a starting guess, not a
+rule; choose what fits the job.
 
 ## How
 
@@ -149,7 +170,9 @@ than add a near-duplicate. This update is required: it is how the Playbook grows
 
 **Code analysis.** One unit per slice; ask what is wrong in it and where.
 Confirmed:
-- (none yet)
+- A 169-file scan: sonnet doers as scanners, medium effort, about ten turns
+  each. They finished but missed two real holes, so use them for triage, not
+  sign-off.
 
 **Debugging.** Workers find faults and propose the smallest fix; you apply each
 one and prove it with a test that fails before and passes after. Re-check fixes
@@ -165,6 +188,9 @@ with a stronger model before accepting them. Confirmed:
   with a test that failed before, and found more of the same kind. Merge doers'
   changes file by file: copying whole folders let one agent's untouched copy
   overwrite the other's fixes.
+- Five review findings across a skill set: one fable doer, low effort, six
+  skills, one run. It fixed all five and removed dead code on the way, in 38
+  commits, each with tests.
 
 **Speed.** One function per slice; ask for slow patterns (repeated work, needless
 I/O, blocking waits) and a faster version. You benchmark before accepting any.
@@ -203,15 +229,30 @@ what to look for. Confirmed:
 
 **Other.** Any job that splits into small independent units: docs against the
 code they describe, test gaps, classifying, summarising. Confirmed:
-- (none yet)
+- A cited research review: one fable doer, low effort, research skills and web
+  tools, one run.
 
 ### Models (a starting guess; refine from confirmed runs)
 
 - **haiku:** wide and cheap. First passes, faults inside one function, triage.
   Can over-report; check before trusting.
 - **sonnet:** the all-rounder. Main hunts, fix proposals, docs against code. Needs
-  a clear question.
+  a clear question. As a scanner it is triage, not sign-off: it misses real holes.
 - **opus:** judgment. Checking fixes, subtle or security logic, real-world facts,
   final passes, stress-test runners. Costly; run fewer at once.
-- **fable:** untested.
-- **effort:** medium was enough for every tier of the staged review.
+- **fable:** one doer can carry a whole job end to end: fixes with a test each,
+  or a cited review. Confirmed at low effort, one agent at a time; untested in a
+  wide wave.
+- **effort:** medium was enough for every tier of the staged review; low was
+  enough for fable doers.
+
+### Where it runs
+
+- **Cloud session (claude.ai/code):** start the launcher under a trimmed
+  environment. It passes every `CLAUDE_*` variable to its agents, and a cloud
+  session sets its own (session ID, messaging socket and token, effort), which
+  would reach every agent. Sign-in goes through `ANTHROPIC_*`, which stays:
+
+  ```bash
+  env $(env | grep -o '^CLAUDE_[A-Z_]*' | sed 's/^/-u /') python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" ...
+  ```

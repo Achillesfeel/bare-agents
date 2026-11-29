@@ -12,4 +12,5 @@ line-length = 100
 target-version = "py312"
 
 [tool.pytest.ini_options]
-testpaths = ["test_build_slice_packet.py", "test_run_worker.py", "test_chunk_packets.py", "test_run_tool_worker.py"]
+testpaths = ["test_build_slice_packet.py", "test_run_worker.py", "test_chunk_packets.py", "test_run_tool_worker.py",
+             "test_launcher_fixes.py", "test_guards.py", "test_launcher_parity.py"]

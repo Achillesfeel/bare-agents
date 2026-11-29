@@ -151,8 +151,9 @@ def main() -> int:
             if a.out.exists():
                 print(f"chunk_packets: {a.out} exists", file=sys.stderr)
                 return 5
-            a.out.write_text(json.dumps(make_packet(root, a.slice, a.context, a.budget_tokens), indent=2,
-                                        ensure_ascii=False) + "\n", encoding="utf-8")
+            packet = make_packet(root, a.slice, a.context, a.budget_tokens)
+            a.out.parent.mkdir(parents=True, exist_ok=True)
+            a.out.write_text(json.dumps(packet, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             print(f"chunk_packets: wrote {a.out}", file=sys.stderr)
             return 0
         if not a.out_dir:

@@ -46,8 +46,8 @@ Usage:
       --confirm-count 19 --out live.jsonl
 
 Exit codes: 0 every worker finished without error; 10 at least one ended in an error;
-11 stopped on a usage or rate limit; 12 the load check failed; 5 precondition;
-2 usage.
+11 stopped on a usage or rate limit; 12 the load check failed; 4 invalid input (prompt file
+unreadable); 5 precondition; 2 usage.
 """
 from __future__ import annotations
 
@@ -158,9 +158,14 @@ def probe(cmd: list[str], folder: Path, timeout: int) -> dict:
     pcmd[pcmd.index("--max-turns") + 1] = "1"
     try:
         proc = subprocess.run(pcmd + ["Reply OK"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=folder, env=env)
-        outer = json.loads(proc.stdout)
-    except (subprocess.TimeoutExpired, ValueError) as exc:
+    except subprocess.TimeoutExpired as exc:
         return {"error": f"probe worker failed: {exc}"}
+    try:
+        outer = json.loads(proc.stdout)
+    except ValueError:
+        detail = (proc.stderr.strip() or proc.stdout.strip())[:300]
+        return {"error": f"probe worker failed (exit {proc.returncode}): {detail}",
+                "limit_hit": bool(LIMIT_PATTERN.search(detail))}
     if outer.get("is_error"):
         detail = str(outer.get("result") or outer.get("subtype"))[:300]
         return {"error": f"probe worker ended with an error: {detail}", "limit_hit": bool(LIMIT_PATTERN.search(detail))}
@@ -296,7 +301,11 @@ def main() -> int:
         print(f"run_tool_worker: {len(folders)} workers would start; pass --confirm-count {len(folders)} to go ahead",
               file=sys.stderr)
         return 5
-    template = a.prompt_file.read_text(encoding="utf-8")
+    try:
+        template = a.prompt_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"run_tool_worker: cannot read the prompt file: {exc}", file=sys.stderr)
+        return 4
     hooks = guard_hooks()
     guards = write_guard_settings(hooks)
     cmd = worker_cmd(a.model, tools, a.skills == "on", a.budget_usd, a.max_turns, a.effort, guards)
@@ -372,8 +381,8 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
     bad = [r for r in rows if not r["ok"]]
     skipped = len(folders) - len(rows)
     print(f"run_tool_worker: {len(rows) - len(bad)}/{len(rows)} finished cleanly; reported cost ${state['cost']:.2f}"
-          + (f"; stopped on a limit, {skipped} not started" if skipped else ""), file=sys.stderr)
-    if skipped:
+          + (f"; stopped on a limit, {skipped} not started" if state["stop"] else ""), file=sys.stderr)
+    if state["stop"]:
         return 11
     return 10 if bad else 0
 
