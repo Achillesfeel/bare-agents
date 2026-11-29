@@ -105,3 +105,25 @@ def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
     base[base.index("--jobs") + 1] = "1"
     code, err = _main(monkeypatch, capsys, *base)
     assert code == 11 and "stopped on a limit" in err
+
+
+def test_skills_to_hide_keeps_only_the_named():
+    assert tw.skills_to_hide(["alpha", "beta", "dataviz"], ["alpha"]) == ["beta", "dataviz"]
+
+
+def test_skills_to_hide_refuses_a_name_that_is_not_listed():
+    with pytest.raises(ValueError, match="alpah"):
+        tw.skills_to_hide(["alpha", "beta"], ["alpah"])
+
+
+def test_hide_skills_merges_into_existing_settings(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(json.dumps({"env": {"A": "1"}, "skillOverrides": {"x": "off"}}), encoding="utf-8")
+    tw.hide_skills(tmp_path, ["beta"])
+    data = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert data == {"env": {"A": "1"}, "skillOverrides": {"x": "off", "beta": "off"}}
+
+
+def test_hide_skills_creates_the_settings_file(tmp_path):
+    tw.hide_skills(tmp_path, ["beta"])
+    assert json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8")) == {"skillOverrides": {"beta": "off"}}

@@ -69,7 +69,20 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file task.md \
 - Read every report, then check the claims yourself: `git -C <folder> diff`,
   re-run its cases, open its outputs. Merge only the fixes that hold.
 - Exit codes are the same as for readers. For doers, 10 means at least one agent
-  ended in an error.
+  ended in an error. A doer run has no `--resume`: after exit 11, start again
+  with only the unfinished folders.
+- `--skill <folder>` (repeatable) copies one skill into every working folder and
+  switches every other skill off at start-up, so the agent lists only what you
+  gave it. `--only-skills a,b` does the same for skills already in the folders
+  (with `--skills on`).
+- The load limit is 12,000 tokens, or 15,000 with skills on.
+  `--max-overhead-tokens` changes it for one run.
+- The PreToolUse hooks in the user's `~/.claude/settings.json` are passed to
+  every agent with `--settings`. The launcher prints how many it passed.
+- Agents get a filtered environment. `--pass-env NAME` (repeatable) lets one
+  more variable through.
+- `--timeout` is seconds per agent (default 2700). Raise it for long test runs,
+  and have the task update its report after every step.
 
 ## Exit codes and what to do
 

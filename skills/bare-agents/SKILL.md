@@ -7,8 +7,8 @@ disable-model-invocation: true
 # Bare Agents
 
 **The idea.** A bare agent starts with almost nothing: its own short system
-prompt instead of Claude Code's, no MCP servers, none of the user's settings, and
-only the tools and skills you give it. That keeps it at a few thousand tokens
+prompt instead of Claude Code's, no MCP servers, none of the user's settings
+except their guard hooks, and only the tools and skills you give it. That keeps it at a few thousand tokens
 instead of the 43,000 a normal subagent carries, so many can run at once for
 little. You do the thinking (what to cut, which model, what to ask); agents do
 the work; you check what comes back.
@@ -28,13 +28,85 @@ A skill's body loads only when the agent calls it.
 
 **The guard.** Both launchers start one probe agent exactly as the real ones
 start, and refuse to start any (exit 12) if it loads too much: 3,000 tokens for
-readers, 12,000 for doers. Do not work around it. Never fan out with the Agent
+readers, 12,000 for doers, 15,000 for doers with skills on. Do not work around it. Never fan out with the Agent
 tool: each of its subagents carries the full context (about 43,000 tokens), and
 19 of them at once cost a visible share of the user's usage limit in a few
 minutes. Never pass `--dangerously-skip-permissions`: the doer launcher grants
 tools by name (`--allowedTools`), so permission checks stay on, and the safety
 check blocks the bypass anyway. If a bare launch is blocked, stop and ask the
 user; do not fall back to subagents.
+
+**The user's guards go with every doer.** The doer launcher reads the PreToolUse
+hooks in `~/.claude/settings.json` and passes them to each agent with
+`--settings`, so an agent is held to the same rules as the session that started
+it. A bare agent would otherwise skip them. The launcher prints how many hook
+groups it passed; zero means the user has none.
+
+**Agents draw on the user's own plan limits.** Before a wave, say how many
+agents, which model and the share of the usage window you expect it to take.
+Run three or four at a time, so a limit stops little work part-way. A doer run
+has no resume: after a limit (exit 11), start again with only the unfinished
+folders.
+
+## Skilled agents: a bare doer with one or two skills
+
+A doer can carry skills without carrying the whole skill list. `--skill <folder>` copies a skill
+into every working folder and switches every other skill off at start-up, so the agent lists only
+what you gave it (about 9,900 tokens at start with two skills and five tools, against 12,300 for
+skills on with nothing trimmed). Give one **core** skill and start the prompt with its `/name`, which
+loads it for certain, typed-only skills included. Add one or two **helpers** that start on their own
+when the task reaches for them. Keep to three skills at most: every extra description is read on
+every turn.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file task.md --dirs work/*/ \
+  --model sonnet --effort medium --tools Bash,Read,Edit,Glob,Grep \
+  --skill "<skills>/debugging" --skill "<skills>/verification-before-completion" \
+  --budget-usd 1 --jobs 6 --out run.jsonl
+```
+
+`task.md` starts with the core skill: `/debugging {NAME} fails its tests. Find the cause, fix it,
+prove it.` `<skills>` is the folder that holds the skill folders (for a plugin, its `skills/`).
+
+### Bare essentials: the tools each kind of agent needs
+
+| Kind | Tools | Add when |
+|---|---|---|
+| Reader | `Read,Glob,Grep` | never writes; reports in its final message |
+| Reporter | `Read,Glob,Grep,Write` | must leave a file (a report, a plan, notes) |
+| Fixer | `Bash,Read,Edit,Glob,Grep` | runs tests and changes existing files |
+| Builder | `Bash,Read,Write,Edit,Glob,Grep` | also creates new files |
+
+A tool you do not name is not there. Start from the smallest row that can do the job.
+
+### Sixteen agents worth keeping
+
+The skill names below are the ones these agents were built with. They do not come
+with this plugin: use skills you have that do the same job, and pass their folders
+with `--skill`.
+
+| Agent | Prompt starts with | Helpers (`--skill`) | Kind | Model | Use it for |
+|---|---|---|---|---|---|
+| Debugger | `/debugging` | verification-before-completion | Fixer | sonnet | a failing test, crash or wrong output: root cause, fix, proof |
+| Bug prover | `/red-green-proof` | debugging | Builder | sonnet | a suspected bug: a test that fails before the fix and passes after |
+| Reviewer | `/review-pr` | differential-review | Reader + `Bash` | opus | a diff or branch: defects, risk, a merge verdict |
+| Security auditor | `/security-audit` | differential-review | Reader | opus | existing code: injection, auth, crypto, with confidence levels |
+| Refactorer | `/refactor-ops` | verification-before-completion | Fixer | sonnet | extract, rename, move, split, guarded by the tests |
+| Test doctor | `/test-engineering` | debugging | Fixer | sonnet | a slow, flaky or weak test suite |
+| Test-first builder | `/test-driven-development` | verification-before-completion | Builder | sonnet | new behaviour, written test first |
+| Shell fixer | `/bash-ops` | debugging | Fixer | sonnet | writing or repairing a shell script or CI step |
+| Python setup | `/modern-python` | verification-before-completion | Builder | sonnet | a Python project's tooling: uv, ruff, ty |
+| CI reader | `/gha-log-reader` | debugging | Reader + `Bash` | sonnet | a failing GitHub Actions run: cause and fix |
+| Deep reader | `/deepread` | writing-clearly-and-concisely | Reporter | sonnet | a long document: claims, evidence, a map |
+| Source checker | `/source-audit` | none | Reporter (+ `WebFetch` to open links) | sonnet | a draft with citations: does each source say what is claimed |
+| Editor | `/writing-clearly-and-concisely` | none | Reporter + `Edit` | haiku | tightening a README, report or message |
+| Planner | `/writing-plans` | spec-driven-development | Reporter | opus | requirements into an ordered, sized task list |
+| Skill tester | `/skill-creator` | debugging | Builder | sonnet | live-testing one skill: cases, runs, fixes |
+| Grader | `/self-eval` | none | Reader | opus | an honest score for finished work |
+
+Confirmed live: Debugger (sonnet, medium, two skills, five tools: 9,886 tokens at start, 7 turns,
+$0.08; it loaded both skills and proved the fix by putting the bug back). The rest are starting
+points: confirm each on a real job and add a line to the Playbook.
 
 ## Before you start
 

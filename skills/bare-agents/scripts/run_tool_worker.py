@@ -4,13 +4,26 @@
 run_worker.py runs read-only workers: no tools, one turn, a JSON answer. This launcher is for
 jobs a worker must *do*: run tests, build, render, edit files. Each worker is still bare. It gets
 its own short system prompt instead of Claude Code's, no MCP servers, none of the user's
-settings, and only the tools named with --tools.
+settings except the guards, and only the tools named with --tools.
+
+Guards: the PreToolUse hooks in the user's ~/.claude/settings.json (for example a hook that stops
+new copies of a repository, or one that keeps writes out of certain folders) are passed to every
+worker with --settings, so a worker is held to the same rules as the session that started it.
+There is no option to leave them out. Hooks add no tokens to a worker's start load.
 
   --tools       built-in tools to give, e.g. "Bash,Read,Write,Edit,Glob,Grep". Required.
                 They are also granted by name (--allowedTools), so permission checks stay on.
                 This launcher never passes --dangerously-skip-permissions.
   --skills      on: load the project skills in each folder's .claude/skills/ (adds the Skill
                 tool and --setting-sources project). Claude Code's bundled skills are listed too.
+  --skill       a skill folder (holding SKILL.md) to give every worker; repeatable. It is copied
+                into each folder's .claude/skills/, skills are turned on, and only the skills
+                given this way are kept. Start the prompt with /<skill-name> to load one for
+                certain; the others stay listed and start when the task calls for them.
+  --only-skills with --skills on: comma-separated skill names to keep. Every other skill the worker
+                would list, bundled ones included, is switched off at start-up through
+                "skillOverrides" in the folder's .claude/settings.json, so it never loads. This
+                trims the list; it does not block a skill after it has loaded.
   --model       haiku, sonnet, opus or fable (or a full claude-* ID). Required.
   --effort      optional: low, medium, high, xhigh or max.
   --budget-usd  spending cap per worker. Required.
@@ -20,8 +33,8 @@ Measured start loads (Sonnet, before any work): no tools 1.5k tokens; skills on 
 six tools 6.1k; skills and six tools 9.4k. A full in-session sub-agent starts near 43k.
 
 Load check: before any worker, one probe starts exactly as the real ones do, in the first
-folder, and replies to "Reply OK". If it loaded more than --max-overhead-tokens (default 12,000),
-no worker starts (exit 12).
+folder, and replies to "Reply OK". If it loaded more than --max-overhead-tokens (default 12,000,
+or 15,000 with --skills on), no worker starts (exit 12).
 
 The prompt file is a template: {DIR} becomes the folder's absolute path and {NAME} its name.
 Each worker runs inside its folder. It writes result.json and stderr.txt there, and one summary
@@ -46,14 +59,30 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
 SYSTEM_PROMPT = ("You are a bare worker in a throwaway folder. Do the task in the user message "
                  "inside the current folder only, then stop with a short report.")
 MODELS = ("haiku", "sonnet", "opus", "fable")
+
+# Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
+# ANTHROPIC_*/CLAUDE_* settings. CLAUDECODE is dropped so a worker does not think it is nested.
+# --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
+ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC", "PATHEXT")
+ENV_PREFIXES = ("ANTHROPIC_", "CLAUDE_")
+PASS_ENV: list[str] = []
+
+
+def worker_env(extra: list[str] | None = None) -> dict[str, str]:
+    """The allow-listed part of os.environ, plus the names in extra (default: PASS_ENV from --pass-env)."""
+    wanted = {n.upper() for n in ENV_ALLOW} | {n.upper() for n in (PASS_ENV if extra is None else extra)}
+    return {k: v for k, v in os.environ.items()
+            if k.upper() != "CLAUDECODE" and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MAX_OVERHEAD = 12000
+MAX_OVERHEAD_SKILLS = 15000   # skills on: Claude Code's own skill list alone is about 6,000 tokens
 CONFIRM_ABOVE = 10
 LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|429|overloaded|limit reached|quota|hit your \S+ limit", re.I)
 
@@ -73,8 +102,28 @@ def tool_list(tools: str, skills: bool) -> list[str]:
     return names
 
 
+def guard_hooks(settings_path: Path | None = None) -> list:
+    """The PreToolUse hook groups in the user's settings (the guards); [] when there are none or the file is unreadable."""
+    path = settings_path or Path.home() / ".claude" / "settings.json"
+    try:
+        hooks = (json.loads(path.read_text(encoding="utf-8")).get("hooks") or {}).get("PreToolUse") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return hooks if isinstance(hooks, list) else []
+
+
+def write_guard_settings(hooks: list) -> Path | None:
+    """A settings file holding only those hooks, for --settings; None when there are no hooks."""
+    if not hooks:
+        return None
+    fd, name = tempfile.mkstemp(prefix="bare-agents-guards-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"hooks": {"PreToolUse": hooks}}, f)
+    return Path(name)
+
+
 def worker_cmd(model: str, tools: list[str], skills: bool, budget: float, max_turns: int,
-               effort: str | None = None) -> list[str]:
+               effort: str | None = None, guards: Path | None = None) -> list[str]:
     joined = ",".join(tools)
     cmd = [
         "claude", "-p",
@@ -92,6 +141,8 @@ def worker_cmd(model: str, tools: list[str], skills: bool, budget: float, max_tu
         cmd.append("--disable-slash-commands")
     if effort:
         cmd += ["--effort", effort]
+    if guards:
+        cmd += ["--settings", str(guards)]
     return cmd
 
 
@@ -102,11 +153,11 @@ def load_tokens(outer: dict) -> int:
 
 def probe(cmd: list[str], folder: Path, timeout: int) -> dict:
     """One worker started as the real ones are (but one turn), asked only to reply. Its input is the load each carries."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    env = worker_env()
     pcmd = list(cmd)
     pcmd[pcmd.index("--max-turns") + 1] = "1"
     try:
-        proc = subprocess.run(pcmd + ["Reply OK"], capture_output=True, text=True, timeout=timeout, cwd=folder, env=env)
+        proc = subprocess.run(pcmd + ["Reply OK"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=folder, env=env)
         outer = json.loads(proc.stdout)
     except (subprocess.TimeoutExpired, ValueError) as exc:
         return {"error": f"probe worker failed: {exc}"}
@@ -116,12 +167,61 @@ def probe(cmd: list[str], folder: Path, timeout: int) -> dict:
     return {"input_tokens": load_tokens(outer), "cost_usd": outer.get("total_cost_usd")}
 
 
+def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]:
+    """The skills a worker started in this folder would list, read from Claude Code's start-up event.
+
+    The process is stopped as soon as that event arrives, before any model call."""
+    env = worker_env()
+    pcmd = list(cmd)
+    pcmd[pcmd.index("--output-format") + 1] = "stream-json"
+    pcmd[pcmd.index("--max-turns") + 1] = "1"
+    proc = subprocess.Popen(pcmd + ["--verbose", "Reply OK"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, encoding="utf-8", errors="replace", cwd=folder, env=env)
+    timer = threading.Timer(timeout, proc.kill)
+    timer.start()
+    try:
+        for line in proc.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                return [str(s) for s in event.get("skills") or []]
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    raise RuntimeError(f"could not read the skill list in {folder}")
+
+
+def skills_to_hide(listed: list[str], keep: list[str]) -> list[str]:
+    """Every listed skill that is not kept. Raises if a kept name is not listed (a typo would hide everything)."""
+    missing = [k for k in keep if k not in listed]
+    if missing:
+        raise ValueError(f"--only-skills names not found in the folder: {', '.join(missing)} (listed: {', '.join(listed)})")
+    return [s for s in listed if s not in keep]
+
+
+def hide_skills(folder: Path, names: list[str]) -> None:
+    """Switch the named skills off for this folder, keeping any other settings already there."""
+    path = folder / ".claude" / "settings.json"
+    data = {}
+    if path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+    overrides = dict(data.get("skillOverrides") or {})
+    overrides.update({n: "off" for n in names})
+    data["skillOverrides"] = overrides
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
+
+
 def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
     prompt = template.replace("{DIR}", str(folder)).replace("{NAME}", folder.name)
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    env = worker_env()
     row = {"folder": str(folder), "ok": False, "cost_usd": None, "turns": None, "report": None, "error": None}
     try:
-        proc = subprocess.run(cmd + [prompt], capture_output=True, text=True, timeout=timeout, cwd=folder, env=env)
+        proc = subprocess.run(cmd + [prompt], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=folder, env=env)
     except subprocess.TimeoutExpired:
         row["error"] = f"timed out after {timeout}s"
         return row
@@ -154,10 +254,21 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, required=True, help="Workers running at once (1-8)")
     ap.add_argument("--max-turns", type=int, default=100)
     ap.add_argument("--timeout", type=int, default=2700, help="Seconds per worker (default 2700)")
-    ap.add_argument("--max-overhead-tokens", type=int, default=MAX_OVERHEAD)
+    ap.add_argument("--skill", type=Path, action="append", default=[],
+                    help="Skill folder to copy into every working folder and keep (repeatable); turns skills on")
+    ap.add_argument("--only-skills", help="With --skills on: comma-separated skills to keep; all others are switched off at start-up")
+    ap.add_argument("--max-overhead-tokens", type=int, help=f"Load limit (default {MAX_OVERHEAD}, or {MAX_OVERHEAD_SKILLS} with --skills on)")
     ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count")
     ap.add_argument("--out", type=Path, help="Append one JSON summary line per worker here")
+    ap.add_argument("--pass-env", metavar="NAME", action="append", default=[],
+                    help="Also pass this environment variable to workers (repeatable); others are not passed")
     a = ap.parse_args()
+    PASS_ENV[:] = a.pass_env
+    for s in a.skill:
+        if not (s / "SKILL.md").is_file():
+            ap.error(f"--skill {s}: no SKILL.md in that folder")
+    if a.skill:
+        a.skills = "on"
     try:
         check_model(a.model)
         tools = tool_list(a.tools, a.skills == "on")
@@ -167,6 +278,12 @@ def main() -> int:
         ap.error("--jobs must be between 1 and 8")
     if a.budget_usd <= 0:
         ap.error("--budget-usd must be above 0")
+    keep = [s.strip() for s in (a.only_skills or "").split(",") if s.strip()]
+    keep += [s.resolve().name for s in a.skill if s.resolve().name not in keep]
+    if keep and a.skills != "on":
+        ap.error("--only-skills needs --skills on")
+    if a.max_overhead_tokens is None:
+        a.max_overhead_tokens = MAX_OVERHEAD_SKILLS if a.skills == "on" else MAX_OVERHEAD
     if shutil.which("claude") is None:
         print("run_tool_worker: the claude CLI is not on PATH", file=sys.stderr)
         return 5
@@ -180,11 +297,39 @@ def main() -> int:
               file=sys.stderr)
         return 5
     template = a.prompt_file.read_text(encoding="utf-8")
-    cmd = worker_cmd(a.model, tools, a.skills == "on", a.budget_usd, a.max_turns, a.effort)
+    hooks = guard_hooks()
+    guards = write_guard_settings(hooks)
+    cmd = worker_cmd(a.model, tools, a.skills == "on", a.budget_usd, a.max_turns, a.effort, guards)
     print(f"run_tool_worker: plan: {len(folders)} worker(s), model {a.model}"
           f"{', effort ' + a.effort if a.effort else ''}, tools {','.join(tools)}, skills {a.skills}, "
           f"{min(a.jobs, len(folders))} at a time, up to ${a.budget_usd:g} each (${a.budget_usd * len(folders):g} in all)",
           file=sys.stderr)
+    print(f"run_tool_worker: guards: {len(hooks)} PreToolUse hook group(s) from the user's settings apply to every worker"
+          if hooks else "run_tool_worker: guards: no PreToolUse hooks in the user's settings, so none apply", file=sys.stderr)
+    try:
+        return run_all(a, cmd, folders, keep, template)
+    finally:
+        if guards:
+            try:
+                guards.unlink()
+            except OSError:
+                pass
+
+
+def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: str) -> int:
+    for folder in folders:
+        for s in a.skill:
+            shutil.copytree(s, folder / ".claude" / "skills" / s.resolve().name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
+    if keep:
+        try:
+            for folder in folders:
+                hide_skills(folder, skills_to_hide(listed_skills(cmd, folder), keep))
+        except (RuntimeError, ValueError) as e:
+            print(f"run_tool_worker: no worker started: {e}", file=sys.stderr)
+            return 5
+        print(f"run_tool_worker: skills kept: {', '.join(keep)}; all others switched off in each folder's "
+              ".claude/settings.json", file=sys.stderr)
 
     p = probe(cmd, folders[0], 300)
     if "error" in p:
