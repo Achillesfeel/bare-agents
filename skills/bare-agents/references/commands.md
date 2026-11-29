@@ -90,8 +90,10 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file task.md \
 |---|---|---|
 | 0 | Every answer is the contract JSON | Judge them |
 | 10 | At least one reply was not the contract JSON | Do not use that one; rerun it or do the unit yourself |
-| 11 | Stopped on a usage, rate or model limit ("You've hit your Fable limit"); finished results kept | Switch model or wait, then `--resume` |
-| 12 | The load check failed: a worker would load more than 3,000 tokens before its slice | Find what reaches workers before running anything |
+| 11 | Stopped on a usage, rate or model limit ("You've hit your Fable limit"), by the probe or any worker; no new worker starts after it, finished results are kept | Switch model or wait, then `--resume` (doers: rerun only the unfinished folders) |
+| 12 | The load check failed: a worker would load more than its limit before its slice or task (3,000 for readers, 12,000 for doers, 15,000 with skills on) | Find what reaches workers before running anything |
+| 4 | Bad input: a packet that is not a slice packet, an empty `--packets-dir`, or a prompt file that cannot be read | Fix the input |
+| 5 | A precondition failed: `claude` not on PATH, a reader `--out` exists without `--resume`, a doer folder missing, or the count not confirmed | Read the message, fix it, run again |
 
 A citation outside the slice, or input over the packet's estimate, is a warning
 on that answer, not a rejection: check it by hand. If a worker returns

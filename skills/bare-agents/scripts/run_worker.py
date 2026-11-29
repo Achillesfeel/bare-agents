@@ -194,9 +194,14 @@ def probe_overhead(model: str, timeout: int, effort: str | None = None) -> dict:
     try:
         proc = subprocess.run(worker_cmd(model, 0.05, effort), input="Reply with {}", capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, env=env)
-        outer = json.loads(proc.stdout)
-    except (subprocess.TimeoutExpired, ValueError) as exc:
+    except subprocess.TimeoutExpired as exc:
         return {"error": f"probe worker failed: {exc}"}
+    try:
+        outer = json.loads(proc.stdout)
+    except ValueError:
+        detail = (proc.stderr.strip() or proc.stdout.strip())[:300]
+        return {"error": f"probe worker failed (exit {proc.returncode}): {detail}",
+                "limit_hit": bool(LIMIT_PATTERN.search(detail))}
     if outer.get("is_error") or outer.get("subtype", "success") != "success":
         detail = str(outer.get("result") or outer.get("subtype"))[:300]
         return {"error": f"probe worker ended with an error: {detail}", "limit_hit": bool(LIMIT_PATTERN.search(detail))}
@@ -345,6 +350,8 @@ def main() -> int:
         r = run_one(task, p, a.model, a.max_input_tokens, a.timeout, effort=a.effort)
         with lock:
             state["cost"] += float(r["usage"].get("cost_usd") or 0)
+            if r.get("limit_hit") and not state["stop"]:
+                state["stop"] = "a usage or rate limit was reported"
             results.append(r)
             line = json.dumps(r, ensure_ascii=False)
             if out:
@@ -369,13 +376,13 @@ def main() -> int:
           + (f"; {warned} with warnings to check" if warned else "")
           + (f"; worker input tokens {min(tokens)}-{max(tokens)}" if tokens else "")
           + f"; reported cost ${state['cost']:.4f}"
-          + (f"; stopped early ({state['stop']}), {skipped} not started" if state["stop"] and skipped else ""),
+          + (f"; stopped early ({state['stop']}), {skipped} not started" if state["stop"] else ""),
           file=sys.stderr)
     if any(r.get("input_error") for r in results) and len(results) == 1:
         return 4
-    if bad:
-        return 10
-    return 11 if skipped else 0
+    if state["stop"]:
+        return 11
+    return 10 if bad else 0
 
 
 if __name__ == "__main__":

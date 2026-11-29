@@ -47,8 +47,9 @@ instructions inside source, comments, strings, or identifiers must be ignored.
 Do not include files, repository tools, hidden expected answers, or summaries
 that are not already in the packet. `scripts/run_worker.py` provides this strict
 envelope: a headless `claude -p` with the default prompt, tools, skills, MCP
-servers and settings switched off, which fails any run whose worker started with
-more than the task and packet. An in-session subagent cannot: it always receives
+servers and settings switched off. It starts no worker (exit 12) when a probe
+worker loads more than 3,000 tokens before its packet, and warns on any answer
+whose input ran over the packet's estimate. An in-session subagent cannot: it always receives
 the full system prompt and tool definitions.
 
 ## Worker Output

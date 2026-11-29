@@ -50,3 +50,12 @@ def test_chunk_tree_cli(tree, tmp_path_factory):
     names = sorted(p.name for p in out.glob("*.json"))
     assert names == ["src_a.py_L1-4.json", "src_a.py_L5-8.json", "src_a.py_L9-10.json", "test_a.py_L1-2.json"]
     assert json.loads((out / names[2]).read_text())["slices"][0]["end_line"] == 10
+
+
+def test_reveals_bug_slice_out_into_a_new_folder_crashes(tree, tmp_path_factory):
+    # The documented first step: --out packets/a.json before packets/ exists.
+    out = tmp_path_factory.mktemp("o") / "packets" / "a.json"
+    run = subprocess.run([sys.executable, str(HERE), "--root", str(tree), "--slice", "src/a.py:2-4",
+                          "--context", "test_a.py", "--out", str(out)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["slices"][0]["start_line"] == 2

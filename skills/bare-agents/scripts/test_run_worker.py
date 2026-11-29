@@ -99,8 +99,12 @@ def test_worker_model_must_be_chosen():
         raise AssertionError(f"{bad!r} was accepted")
 
 
-def _run_main(monkeypatch, capsys, *args):
+def _run_main(monkeypatch, capsys, *args, claude="/usr/bin/claude"):
+    # main() refuses to start when `claude` is not on PATH. No test here starts a
+    # real worker, so the CLI is stood in for: these tests must not pass only on a
+    # machine that has Claude Code installed (GitHub's runner does not).
     import sys
+    monkeypatch.setattr(rw.shutil, "which", lambda name: claude if name == "claude" else None)
     monkeypatch.setattr(sys, "argv", ["run_worker.py", *args])
     try:
         code = rw.main()
@@ -116,6 +120,14 @@ def test_run_needs_model_and_worker_count(monkeypatch, capsys, tmp_path):
     assert code == 2 and "--model" in err
     code, err = _run_main(monkeypatch, capsys, *base, "--model", "haiku")
     assert code == 2 and "--jobs" in err
+
+
+def test_no_worker_starts_without_the_claude_cli(monkeypatch, capsys, tmp_path):
+    (tmp_path / "a.json").write_text("{}")
+    monkeypatch.setattr(rw, "probe_overhead", lambda *a, **k: (_ for _ in ()).throw(AssertionError("probe ran")))
+    code, err = _run_main(monkeypatch, capsys, "--task", "t", "--packets-dir", str(tmp_path),
+                          "--model", "haiku", "--jobs", "1", claude=None)
+    assert code == 5 and "claude CLI is not on PATH" in err
 
 
 def _fake_result(path, leak=False):
@@ -168,3 +180,30 @@ def test_input_over_the_estimate_is_a_warning_not_a_rejection(monkeypatch, tmp_p
     monkeypatch.setattr(rw, "load_packet", lambda p: (pkt.read_text(), json.loads(pkt.read_text())))
     r = rw.run_one("t", pkt, "haiku", None, 30)
     assert r["validation"]["ok"] and any("context leak?" in w for w in r["validation"]["warnings"])
+
+
+# A stand-in for claude: counts each start in a file named by the last argument and replies with a
+# usage-limit error, as the CLI does when the account's allowance runs out.
+LIMIT_CHILD = r"""
+import json, sys
+sys.stdin.read()
+with open(sys.argv[-1], "a", encoding="utf-8") as f:
+    f.write("started\n")
+print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                  "result": "You've hit your usage limit", "usage": {"input_tokens": 1500}}))
+"""
+
+
+def test_reveals_bug_a_usage_limit_stops_further_reader_starts(monkeypatch, capsys, tmp_path):
+    import sys
+    packets = tmp_path / "packets"
+    packets.mkdir()
+    for n in "abcd":
+        (packets / f"{n}.json").write_text(json.dumps({"slices": []}))
+    starts = tmp_path / "starts.txt"
+    monkeypatch.setattr(rw, "probe_overhead", lambda model, timeout, effort=None: {"input_tokens": 1500, "cost_usd": 0})
+    monkeypatch.setattr(rw, "worker_cmd", lambda *a, **k: [sys.executable, "-c", LIMIT_CHILD, str(starts)])
+    code, err = _run_main(monkeypatch, capsys, "--task", "t", "--packets-dir", str(packets),
+                          "--model", "haiku", "--jobs", "1", "--out", str(tmp_path / "r.jsonl"))
+    assert starts.read_text().count("started") == 1, "workers kept starting after the usage limit"
+    assert "3 not started" in err
