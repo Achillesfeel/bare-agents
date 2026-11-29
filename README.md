@@ -1,6 +1,6 @@
 # bare-agents
 
-Fire many bare headless Claude agents at once, typed as `/bare-agents`.
+Fire many bare headless Claude agents at once, from Claude Code.
 
 A bare agent gets its own short system prompt instead of Claude Code's, no MCP servers, none of your settings, and only the tools and skills you give it. These are the start-up loads measured with Sonnet:
 
@@ -45,7 +45,7 @@ If a job starts with a huge pull or read from GitHub (many files, commits or API
 
 prefetch also has its own repository and marketplace if you want it on its own.
 
-You need the `claude` CLI on PATH and Python 3.10+. Graph slices use Trailmark through `uv`, which asks before its first download. The skill is user-invoked only: it never starts on its own. How to use it, and a Playbook of confirmed runs, are in [skills/bare-agents/SKILL.md](skills/bare-agents/SKILL.md).
+You need the `claude` CLI on PATH and Python 3.10+. Graph slices use Trailmark through `uv`, which asks before its first download. Claude can pick the skill on its own when a job fits, but it asks first, with the number of agents, the model and the spending cap, because a wave spends your usage. Type `/bare-agents` to skip that question. Either way it shows you the plan and waits for a yes before any agent starts. How to use it, and a Playbook of confirmed runs, are in [skills/bare-agents/SKILL.md](skills/bare-agents/SKILL.md).
 
 ## Licence
 
