@@ -1,6 +1,19 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
+  <img alt="bare-agents, a Claude Code plugin by Datasets Frontier" src=".github/assets/banner-light.png" width="100%">
+</picture>
+
 # bare-agents
 
 Fire many bare headless Claude agents at once, from Claude Code.
+
+```
+/plugin marketplace add Achillesfeel/bare-agents
+/plugin install bare-agents@bare-agents
+```
+
+A Claude Code plugin by [Datasets Frontier](https://www.datasetsfrontier.com).
 
 A bare agent gets its own short system prompt instead of Claude Code's, no MCP servers, none of your settings, and only the tools and skills you give it. These are the start-up loads measured with Sonnet:
 
@@ -11,11 +24,6 @@ A bare agent gets its own short system prompt instead of Claude Code's, no MCP s
 | *(for comparison)* | Agent tool subagent | everything | ~43,000 |
 
 Both launchers start a probe agent first, and start no agents if it loads too much. Tools are granted by name, so permission checks stay on. Doers need a spending cap per agent.
-
-```
-/plugin marketplace add Achillesfeel/bare-agents
-/plugin install bare-agents@bare-agents
-```
 
 This marketplace also lists [prefetch](https://github.com/Achillesfeel/prefetch), so the pair installs from one place: add `/plugin install prefetch@bare-agents`. Each [release](https://github.com/Achillesfeel/bare-agents/releases) also has a source zip.
 
