@@ -32,8 +32,10 @@ This marketplace also lists [prefetch](https://github.com/Achillesfeel/prefetch)
 
 ## What it is good for
 
+- **A detached orchestrator.** One doer holding only the prefetch skill builds the packets, fires its own no-tools branches and sends a wider packet to any that come back empty. On one job it placed 11 of 12 bug reports with none wrong, in five turns and about two minutes.
+- **Your machine sets the volume.** `scripts/calibrate.py` reads your processors, memory and power state, runs a six-second probe, and prints low, middle and upper settings for how many agents to run at once.
 - **One-shot work with a script as the judge.** Hand an agent with no tools everything it needs, let a script run its answer, and send what the script found as a second prompt. On one job (tests scored by 71 planted faults, on Fable) that caught 71 of 71 for $6.32. The same job with tools and two skills caught 70 for $7.01.
-- **Bug hunts.** Three no-tools passes over seven projects: hunt (84 suspected), prove with a failing test each (75 reproduced), fix as exact edits judged by a script in a copy (65 kept). $39.34 on Opus.
+- **Bug hunts.** Opus one-shots hunted across seven projects (84 suspected) and wrote a failing test for each (75 reproduced). Haiku doers then fixed 55 of them at volume: 53 passed a hidden test and the project's full check.
 - **Reading folders.** Three Haiku one-shots summarised folders of 26,000 to 90,000 files from a fetched packet in under a minute each, for $0.43 in all.
 - **Code slicing.** Cut a codebase into small units and give each to its own reader: "what is wrong in this function", "is this doc true to this code", "propose the smallest fix". Hundreds of reads cost cents.
 - **Targeted actions.** One brief per unit, naming the exact issue, beats one big prompt. In one run, 30 agents each got a single known bug in a helper script. Haiku fixed all 15 for $0.06 and Sonnet for $0.72, and every fix passed a test written for its bug.

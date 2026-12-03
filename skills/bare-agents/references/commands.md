@@ -47,6 +47,35 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/run_worker.py" --task "$(cat task.txt)" \
 - `--packet one.json` runs a single packet.
 - `--resume` with an existing `--out` skips packets that already have a result.
 
+## How many at once
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py"                  # the reading and three settings, as JSON
+python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py --volume middle"  # just the number, for --jobs
+```
+
+- It reads the logical processors, free memory and power state, and times a six-second probe: one busy core, then
+  every core at once.
+- It prints `agents_at_once` with `low`, `middle` and `upper`, and `notes` saying why any were lowered: battery
+  saver halves them, a processor that loses most of its speed with every core busy lowers them by 40%, and free
+  memory caps them at about 300 MB an agent.
+- One launch runs at most 16 at once. For an upper setting above that, split the folders over two launches.
+- The plan's usage limit is not measured: start at low on a new plan, and widen with `--control` while a wave runs.
+- `--no-probe` skips the timing.
+
+## Run an orchestrator
+
+One doer with only the prefetch skill, told which launcher it may call:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file orchestrator.md --dirs job/   --model sonnet --effort medium --tools Bash,Read,Write --skill "<prefetch skill folder>"   --budget-usd 3 --max-turns 40 --timeout 1800 --jobs 1 --out orchestrator.jsonl
+```
+
+`orchestrator.md` starts with `/prefetch` and gives the steps: build the packets with one prefetch script, fire one
+no-tools branch per packet with `run_oneshot.py` (give it the full command and a time limit), send a wider packet to
+each branch that answered "not in packet", and write the results as a table. Tell it to do each step with one
+script, and that it starts nothing but that launcher.
+
 ## Run one-shot agents (no tools, plain text back)
 
 Write the steps in one file and build one packet per agent: a text file that already
