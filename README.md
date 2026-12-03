@@ -32,6 +32,7 @@ This marketplace also lists [prefetch](https://github.com/Achillesfeel/prefetch)
 
 ## What it is good for
 
+- **A chain across models.** Haiku reads megabytes with no tools, a script confirms every pick against the real lines through the prefetch bridge, Sonnet judges only what was confirmed, and Opus builds the script that acts on the list. On one job Haiku read 28 MB for about $18 and the script confirmed 57 picks in 0.6 seconds.
 - **A detached orchestrator.** One doer holding only the prefetch skill builds the packets, fires its own no-tools branches and sends a wider packet to any that come back empty. On one job it placed 11 of 12 bug reports with none wrong, in five turns and about two minutes.
 - **Your machine sets the volume.** `scripts/calibrate.py` reads your processors, memory and power state, runs a six-second probe, and prints low, middle and upper settings for how many agents to run at once.
 - **One-shot work with a script as the judge.** Hand an agent with no tools everything it needs, let a script run its answer, and send what the script found as a second prompt. On one job (tests scored by 71 planted faults, on Fable) that caught 71 of 71 for $6.32. The same job with tools and two skills caught 70 for $7.01.

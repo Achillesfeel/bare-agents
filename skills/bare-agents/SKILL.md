@@ -46,9 +46,33 @@ A bare agent starts with a one-line system prompt, no MCP servers, none of the u
 | Fixing known bugs at volume | Haiku doers with `Bash,Read,Write`, a code packet, and a copy of the project each | A script judges each fix with a test the agent never saw and the project's full check |
 | Live-testing skills or "it works" claims | Sonnet doers with the skill under test, one folder each | Doers run the thing; a read-only review does not |
 | One big job end to end | One Fable or Opus doer with a long brief, `--max-turns` and `--timeout` set to fit | Have it write its report as it goes |
+| Sorting a huge pile of notes or output into what to keep | A chain: Haiku one-shots read it all in packs; a script confirms every pick against the real lines; Sonnet judges the confirmed picks; Opus builds the script that acts on the list; a last script checks the result | Measured once: 28 MB read by Haiku for about $18, 57 picks confirmed by script in 0.6 seconds, the Opus builder done in 7 turns for $0.18 |
 | Staged review across models | Haiku reads, Sonnet proposes edits, Opus accepts or rejects | Check each tier before feeding the next |
 
 Effort: medium or high.
+
+## How much one agent can read
+
+Size a pack in tokens, not megabytes. Every current model takes 1,000,000 tokens and can write 128,000, so keep a pack under about 800,000 tokens.
+
+- Numbered source code runs at about 2.4 bytes a token: 2.0 MB is safe.
+- Run notes, tables and logs run at about 1.7: 1.2 MB is safe. Packs of 2 MB of notes were refused as too long.
+- Haiku found 99 of 100 planted markers across packs of 0.5 to 2.3 MB, at about a dollar a million tokens read.
+
+An agent holding a big pack should answer in one turn with no tools: any tool call re-reads the whole pack.
+
+## Checking a finding exactly
+
+A summary is not evidence. When the prefetch plugin's holder is live on a directory, an agent with a shell can check one finding in one call:
+
+```bash
+python3 "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" <line> "<quoted words>"
+```
+
+It prints CONFIRMED or NOT CONFIRMED and the real lines, in about a tenth of a second.
+
+- Have readers hand back `PICK | path | line | exact words | why`, and let a script run `confirm` on every pick before a dearer model sees any of them.
+- Give the agent that must check things a shell. Agents limited to reading and writing files had to ask through request files, which cost two tool calls a question: one judge made 192 tool calls that way, while a builder with a shell needed 12.
 
 ## How many at once
 

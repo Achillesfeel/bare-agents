@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 (4 December 2026)
+
+- SKILL.md: **how much one agent can read** (packs sized in tokens; Haiku found 99 of 100 planted markers in packs up to 2.3 MB), **checking a finding exactly** through the prefetch bridge, and the **chain**: Haiku reads, a script confirms every pick, Sonnet judges what was confirmed, Opus builds.
+- Agents that must check things should have a shell: asking through request files cost two tool calls a question.
+- No script changed.
+
 ## 1.4.0 (4 December 2026)
 
 - **`scripts/calibrate.py`** reads the machine (logical processors, free memory, mains or battery), runs a six-second probe, and prints low, middle and upper settings for how many agents to run at once. They are scaled from one measured laptop, capped by free memory, and lowered when the probe shows throttling or battery saver is on.
