@@ -8,7 +8,7 @@
     {
       "name": "bare-agents",
       "source": "./",
-      "description": "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each instead of ~43k. One-shot agents have no tools and answer in plain text from a packet you fetched for them. Readers have no tools and return checked JSON about small slices of code. Doers get only the tools and skills you name, run tests and fix things in their own folders. Every answer is checked, by a script where one can judge. Asks before it starts unless you type /bare-agents."
+      "description": "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each instead of ~43k. One-shot agents have no tools and answer in plain text from a packet fetched for them. Readers return checked JSON about small slices of code. Doers get only the tools and skills you name and work in their own folders; one holding only the prefetch skill can run as a detached orchestrator. calibrate.py measures how many agents your machine can run at once. Asks before it starts unless you type /bare-agents."
     },
     {
       "name": "prefetch",
@@ -16,7 +16,7 @@
         "source": "github",
         "repo": "Achillesfeel/prefetch"
       },
-      "description": "Fetch everything a job will read before the work starts. Context packets for headless agents: the code and tests a brief names, or a whole folder for an agent with no tools. Parallel read-only gh api GET requests with rate-limit retries, paging, a size cap, a deadline and streamed rows. A local-git recipe for commit metadata that never fetches. The launching chat runs it; the agents need no skill and no tool."
+      "description": "Fetch everything a job will read before the work starts. Meaning packets find the code a plain-language report is about, by keywords and, optionally, an embedding model on your graphics card. Code packets and folder packets feed headless agents. Parallel read-only gh api GET requests, and a local-git recipe for commit metadata that never fetches. The launching chat or an orchestrator runs it; the agents that read need no skill and no tool."
     }
   ]
 }
