@@ -7,6 +7,7 @@ Run with: python3 -m pytest -q test_launcher_parity.py
 import importlib.util
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -136,3 +137,10 @@ def test_reveals_bug_doer_crashes_on_a_missing_prompt_file(monkeypatch, capsys, 
     argv[argv.index("--prompt-file") + 1] = str(tmp_path / "nope.md")
     code, err = run(tw, monkeypatch, capsys, argv)
     assert code == 4 and "nope.md" in err, err
+
+
+# A bare `pytest` reads testpaths, which names the files one by one; CI names every scripts/test_*.py itself.
+
+def test_reveals_bug_a_test_file_is_missing_from_testpaths():
+    config = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf-8"))
+    assert sorted(config["tool"]["pytest"]["ini_options"]["testpaths"]) == sorted(p.name for p in HERE.glob("test_*.py"))

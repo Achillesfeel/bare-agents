@@ -4,6 +4,7 @@ Run with: python3 -m pytest -q test_run_tool_worker.py
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -86,7 +87,8 @@ def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
         reply = {"is_error": False, "result": "VERDICT: WORKS", "num_turns": 3, "total_cost_usd": 0.5}
         return type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 0})()
 
-    monkeypatch.setattr(tw.subprocess, "run", fake_run)
+    # run_tree, not subprocess.run: since 1.2.0 a worker starts through run_tree, which can stop its whole tree.
+    monkeypatch.setattr(tw, "run_tree", fake_run)
     out = tmp_path / "o.jsonl"
     code, err = _main(monkeypatch, capsys, *_base(tmp_path, 2), "--out", str(out))
     assert code == 0 and len(seen) == 2
@@ -99,7 +101,7 @@ def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
 def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
     reply = {"is_error": True, "subtype": "error", "result": "You've hit your usage limit"}
-    monkeypatch.setattr(tw.subprocess, "run",
+    monkeypatch.setattr(tw, "run_tree",   # was subprocess.run; see test_runs_each_folder_and_fills_the_template
                         lambda *a, **k: type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 1})())
     base = _base(tmp_path, 3)
     base[base.index("--jobs") + 1] = "1"
@@ -127,3 +129,89 @@ def test_hide_skills_merges_into_existing_settings(tmp_path):
 def test_hide_skills_creates_the_settings_file(tmp_path):
     tw.hide_skills(tmp_path, ["beta"])
     assert json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8")) == {"skillOverrides": {"beta": "off"}}
+
+
+def _skill(tmp_path, name):
+    folder = tmp_path / "skills" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n", encoding="utf-8")
+    return str(folder)
+
+
+def _system_prompt(monkeypatch, capsys, *argv):
+    """The system prompt the launcher would start its workers with."""
+    seen = []
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0})
+    monkeypatch.setattr(tw, "listed_skills", lambda cmd, folder, timeout=120: ["retro", "deepread", "other"])
+    monkeypatch.setattr(tw, "run_one", lambda cmd, *a: seen.append(cmd) or {"ok": True, "cost_usd": 0, "turns": 1})
+    code, err = _main(monkeypatch, capsys, *argv)
+    assert code == 0, err
+    return seen[0][seen[0].index("--system-prompt") + 1]
+
+
+def test_reveals_bug_a_skill_given_with_skill_is_named_to_the_worker(monkeypatch, capsys, tmp_path):
+    # The df skills that ask first go on in a headless run only when the task names them, and a worker cannot
+    # see the launcher's options. Without this it skips a skill the user gave it by name.
+    prompt = _system_prompt(monkeypatch, capsys, *_base(tmp_path),
+                            "--skill", _skill(tmp_path, "retro"), "--skill", _skill(tmp_path, "deepread"))
+    assert prompt.startswith(tw.SYSTEM_PROMPT)
+    assert "The task names these skills: retro, deepread." in prompt
+    assert "other" not in prompt.split("The task names these skills:")[1].split(".")[0]
+
+
+def test_without_skill_no_skill_is_named(monkeypatch, capsys, tmp_path):
+    # --only-skills trims the list; it does not say which skill the task is for.
+    assert _system_prompt(monkeypatch, capsys, *_base(tmp_path), "--skills", "on", "--only-skills", "retro") == tw.SYSTEM_PROMPT
+
+
+def _pulse_run(monkeypatch, capsys, tmp_path, *extra, hold="w0"):
+    """Two workers, one after the other; one is held until a pulse was printed (or one second passed)."""
+    beat, real_print = threading.Event(), print
+
+    def spy(*args, **kw):
+        real_print(*args, **kw)
+        if args and "still running" in str(args[0]):
+            beat.set()
+
+    monkeypatch.setattr(tw, "print", spy, raising=False)
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0})
+
+    def held(cmd, folder, *a):
+        if folder.name == hold:
+            beat.wait(1)
+        return {"ok": True, "cost_usd": 0.5, "turns": 1}
+
+    monkeypatch.setattr(tw, "run_one", held)
+    base = _base(tmp_path, 2)
+    base[base.index("--jobs") + 1] = "1"
+    code, err = _main(monkeypatch, capsys, *base, *extra)
+    assert code == 0, err
+    return [line for line in err.splitlines() if "still running" in line]
+
+
+def test_reveals_bug_a_long_run_gives_no_pulse(monkeypatch, capsys, tmp_path):
+    lines = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05")
+    assert lines and lines[0].startswith("run_tool_worker: still running: w0 0m")
+    assert lines[0].endswith("; 0 of 2 finished, $0.00 so far")
+
+
+def test_the_pulse_drops_a_finished_worker_and_counts_it(monkeypatch, capsys, tmp_path):
+    lines = _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0.05", hold="w1")
+    assert lines and lines[-1] == "run_tool_worker: still running: w1 0m; 1 of 2 finished, $0.50 so far"
+
+
+def test_pulse_seconds_0_turns_the_pulse_off(monkeypatch, capsys, tmp_path):
+    assert _pulse_run(monkeypatch, capsys, tmp_path, "--pulse-seconds", "0") == []
+
+
+def test_a_negative_pulse_is_refused(monkeypatch, capsys, tmp_path):
+    code, err = _main(monkeypatch, capsys, *_base(tmp_path), "--pulse-seconds", "-1")
+    assert code == 2 and "--pulse-seconds must be 0 or more" in err
+
+
+@pytest.mark.parametrize("seconds, code", [("3600", 12), ("3601", 2), ("1e300", 2), ("inf", 2)])
+def test_reveals_bug_a_pulse_too_long_to_wait_for_is_accepted(monkeypatch, capsys, tmp_path, seconds, code):
+    # Exit 12 is the stubbed load check, which keeps a real worker from starting when the value is accepted.
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 43000, "cost_usd": 0})
+    got, err = _main(monkeypatch, capsys, *_base(tmp_path), "--pulse-seconds", seconds)
+    assert got == code and ("--pulse-seconds must be 0 or more" in err) == (code == 2), err

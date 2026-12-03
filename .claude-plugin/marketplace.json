@@ -8,7 +8,7 @@
     {
       "name": "bare-agents",
       "source": "./",
-      "description": "Fire many bare headless Claude agents at once, at a few thousand tokens each instead of ~43k. Readers have no tools and work on small slices of code or documents. Doers get only the tools and skills you name, run tests and fix things in their own folders. Run them in parallel or staged model to model; every answer is checked. Claude can pick it on its own when a job fits, and it always asks before any agent runs."
+      "description": "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each instead of ~43k. One-shot agents have no tools and answer in plain text from a packet you fetched for them. Readers have no tools and return checked JSON about small slices of code. Doers get only the tools and skills you name, run tests and fix things in their own folders. Every answer is checked, by a script where one can judge. Asks before it starts unless you type /bare-agents."
     },
     {
       "name": "prefetch",
@@ -16,7 +16,7 @@
         "source": "github",
         "repo": "Achillesfeel/prefetch"
       },
-      "description": "Prefetch many independent GitHub reads at once: parallel read-only gh api GET requests with rate-limit retries, paging, a size cap, a deadline and streamed rows, plus a local-git recipe for commit metadata that never fetches. Fetch first, then work."
+      "description": "Fetch everything a job will read before the work starts. Context packets for headless agents: the code and tests a brief names, or a whole folder for an agent with no tools. Parallel read-only gh api GET requests with rate-limit retries, paging, a size cap, a deadline and streamed rows. A local-git recipe for commit metadata that never fetches. The launching chat runs it; the agents need no skill and no tool."
     }
   ]
 }

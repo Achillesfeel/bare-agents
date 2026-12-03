@@ -1,7 +1,7 @@
 {
   "name": "bare-agents",
-  "version": "1.1.0",
-  "description": "Fire many bare headless Claude agents at once, at a few thousand tokens each instead of ~43k. Readers have no tools and work on small slices of code or documents. Doers get only the tools and skills you name, run tests and fix things in their own folders. Run them in parallel or staged model to model; every answer is checked. Claude can pick it on its own when a job fits, and it always asks before any agent runs.",
+  "version": "1.3.0",
+  "description": "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each instead of ~43k. One-shot agents have no tools and answer in plain text from a packet you fetched for them. Readers have no tools and return checked JSON about small slices of code. Doers get only the tools and skills you name, run tests and fix things in their own folders. Every answer is checked, by a script where one can judge. Asks before it starts unless you type /bare-agents.",
   "author": {
     "name": "Datasets Frontier"
   },

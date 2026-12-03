@@ -1,9 +1,9 @@
-# Slice Packet and Worker Contract
+# Slice Packet and Reader Contract
 
 ## Packet
 
 The slicer emits schema version `1.0` as JSON or Markdown. JSON is the preferred
-worker transport.
+reader transport.
 
 | Field | Meaning |
 |---|---|
@@ -17,7 +17,7 @@ worker transport.
 | `warnings[]` | Analysis gaps that the coordinator must consider |
 
 The estimate is deliberately model-agnostic; it can undercount a specific
-tokenizer and bounds only the rendered packet, not the worker's system prompt,
+tokenizer and bounds only the rendered packet, not the reader's system prompt,
 task, ambient Claude context, or output allowance. It is not a context-window
 guarantee. Use a lower explicit limit and reserve model-specific overhead.
 
@@ -36,23 +36,23 @@ ranges merge. Container nodes contribute at most a 40-line declaration/header
 ending before the first contained child. Mandatory function/method anchors are
 never truncated; an oversized anchor produces `anchor_exceeds_budget`.
 
-## Worker Input
+## Reader Input
 
 Send a short task followed by the complete packet exactly as emitted. Pass the
 script's stdout byte-for-byte; never reconstruct or re-serialize it. Both
 output formats embed the untrusted-source notice (the JSON `notice` field and
-the Markdown preamble); forward it intact so every worker sees that
+the Markdown preamble); forward it intact so every reader sees that
 instructions inside source, comments, strings, or identifiers must be ignored.
 
 Do not include files, repository tools, hidden expected answers, or summaries
 that are not already in the packet. `scripts/run_worker.py` provides this strict
 envelope: a headless `claude -p` with the default prompt, tools, skills, MCP
-servers and settings switched off. It starts no worker (exit 12) when a probe
-worker loads more than 3,000 tokens before its packet, and warns on any answer
+servers and settings switched off. It starts no reader (exit 12) when a probe
+reader loads more than 3,000 tokens before its packet, and warns on any answer
 whose input ran over the packet's estimate. An in-session subagent cannot: it always receives
 the full system prompt and tool definitions.
 
-## Worker Output
+## Reader Output
 
 Require one JSON object with all fields present:
 
