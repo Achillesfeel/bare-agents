@@ -1,6 +1,6 @@
 {
   "name": "bare-agents",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each instead of ~43k. One-shot agents have no tools and answer in plain text from a packet fetched for them. Readers return checked JSON about small slices of code. Doers get only the tools and skills you name and work in their own folders; one holding only the prefetch skill can run as a detached orchestrator. calibrate.py measures how many agents your machine can run at once. Asks before it starts unless you type /bare-agents.",
   "author": {
     "name": "Datasets Frontier"
