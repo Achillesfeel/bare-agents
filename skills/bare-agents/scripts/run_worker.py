@@ -92,10 +92,19 @@ LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|429|overloaded|li
 MODELS = ("haiku", "sonnet", "opus", "fable")
 
 # Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
-# ANTHROPIC_*/CLAUDE_* settings. CLAUDECODE is dropped so a worker does not think it is nested.
-# --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
-ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC", "PATHEXT")
-ENV_PREFIXES = ("ANTHROPIC_", "CLAUDE_")
+# ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
+# CLAUDE_* is named one by one, because a session puts its own token, socket and ids there.
+ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC", "PATHEXT",
+             "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+             "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_GIT_BASH_PATH",
+             # Windows facts about the machine, no secrets. Without them a tool in the worker expands
+             # %SystemDrive% or %ProgramData% to the literal text and writes into a folder of that name.
+             "SYSTEMDRIVE", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+             "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH",
+             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
+ENV_PREFIXES = ("ANTHROPIC_",)
+# The session's own variables: --pass-env does not add these. Without CLAUDECODE a worker does not think it is nested.
+ENV_NEVER = re.compile(r"CLAUDECODE|CLAUDE_PID|CLAUDE_.*(MESSAGING|SESSION).*")
 PASS_ENV: list[str] = []
 
 
@@ -103,7 +112,7 @@ def worker_env(extra: list[str] | None = None) -> dict[str, str]:
     """The allow-listed part of os.environ, plus the names in extra (default: PASS_ENV from --pass-env)."""
     wanted = {n.upper() for n in ENV_ALLOW} | {n.upper() for n in (PASS_ENV if extra is None else extra)}
     return {k: v for k, v in os.environ.items()
-            if k.upper() != "CLAUDECODE" and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
+            if not ENV_NEVER.fullmatch(k.upper()) and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
 
 
 def check_model(name: str) -> str:
@@ -280,7 +289,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, help="Append results as JSON lines here as each worker finishes")
     ap.add_argument("--resume", action="store_true", help="With --out: skip packets that already have a result")
     ap.add_argument("--pass-env", metavar="NAME", action="append", default=[],
-                    help="Also pass this environment variable to workers (repeatable); others are not passed")
+                    help="Also pass this environment variable to workers (repeatable); others are not passed, "
+                    "and the session's own never are")
     a = ap.parse_args()
     PASS_ENV[:] = a.pass_env
     try:

@@ -48,11 +48,27 @@ ENV_FIXTURE = {
     "GH_TOKEN": "secret-gh", "GITHUB_TOKEN": "secret-gh2", "AWS_SECRET_ACCESS_KEY": "secret-aws",
     "ANTHROPIC_API_KEY": "fake-key", "CLAUDE_CONFIG_DIR": "fake-dir", "CLAUDECODE": "1", "MY_EXTRA": "x",
 }
+# What a session sets for itself. None of it is an agent's, and --pass-env does not change that.
+SESSION_OWN = ("CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_SESSION_ID",
+               "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_PID")
+CLAUDE_OTHER = ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT", "CLAUDE_SOMETHING_NEW")
+CLAUDE_NEEDED = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                 "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_GIT_BASH_PATH")
+ENV_FIXTURE.update({n: "fake" for n in SESSION_OWN + CLAUDE_OTHER + CLAUDE_NEEDED})
+# Windows facts about the machine. Without them a tool in the worker expands %SystemDrive% or %ProgramData% to the
+# literal text and writes there: a folder named "%SystemDrive%" was found in a worker's folder on 2 Dec 2026.
+# Set here on every OS (the real value where there is one), so Linux CI sees the allow-list lose one too.
+MACHINE_FACTS = ("SYSTEMDRIVE", "PROGRAMDATA", "PROGRAMFILES", "WINDIR")
+ENV_FIXTURE.update({n: os.environ.get(n, "fake") for n in MACHINE_FACTS})
+PROBE_REPLY = mock.Mock(stdout='{"usage": {"input_tokens": 7}}', stderr="", returncode=0)
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # In a Windows venv, python.exe is a launcher that starts the real Python as its child. Killing the
+        # launcher (listed_skills does) can leave that child holding this folder for a moment, and the clean-up
+        # then fails with WinError 32. The folder is in TEMP either way.
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.dir = Path(self.tmp.name)
         p = mock.patch.dict(os.environ, ENV_FIXTURE)
         p.start()
@@ -63,10 +79,12 @@ class Base(unittest.TestCase):
 
     def check_env(self, names, extra_passed=False):
         names = set(names)
-        for leaked in ("GH_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE"):
+        for leaked in ("GH_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDECODE", *SESSION_OWN, *CLAUDE_OTHER):
             self.assertNotIn(leaked, names, f"{leaked} reached the worker")
-        for kept in ("PATH", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"):
+        for kept in ("PATH", "ANTHROPIC_API_KEY", *CLAUDE_NEEDED):
             self.assertIn(kept, names)
+        for machine_fact in MACHINE_FACTS:
+            self.assertIn(machine_fact, names, f"{machine_fact} did not reach the worker")
         if os.name == "nt":
             self.assertIn("SYSTEMROOT", names)
         self.assertEqual("MY_EXTRA" in names, extra_passed)
@@ -94,6 +112,15 @@ class ToolWorkerEnv(Base):
     def test_pass_env_adds_a_name(self):
         with mock.patch.object(tw, "PASS_ENV", ["MY_EXTRA"]):
             self.check_env(json.loads(tw.run_one(FAKE_CMD, self.dir, "x", 60)["report"])["env"], extra_passed=True)
+
+    def test_pass_env_never_adds_the_sessions_own_names(self):
+        with mock.patch.object(tw, "PASS_ENV", ["MY_EXTRA", "CLAUDECODE", *SESSION_OWN]):
+            self.check_env(json.loads(tw.run_one(FAKE_CMD, self.dir, "x", 60)["report"])["env"], extra_passed=True)
+
+    def test_probe_env_allow_list(self):
+        with mock.patch.object(tw.subprocess, "run", return_value=PROBE_REPLY) as run:
+            tw.probe(FAKE_CMD, self.dir, 60)
+        self.check_env(n.upper() for n in run.call_args.kwargs["env"])
 
     def test_cli_pass_env_option(self):
         with mock.patch.object(tw, "PASS_ENV", []), mock.patch.object(sys, "argv", [
@@ -129,6 +156,15 @@ class WorkerEncodingAndEnv(Base):
     def test_pass_env_adds_a_name(self):
         with mock.patch.object(rw, "PASS_ENV", ["MY_EXTRA"]):
             self.check_env(self.run_packet()["worker"]["env"], extra_passed=True)
+
+    def test_pass_env_never_adds_the_sessions_own_names(self):
+        with mock.patch.object(rw, "PASS_ENV", ["MY_EXTRA", "CLAUDECODE", *SESSION_OWN]):
+            self.check_env(self.run_packet()["worker"]["env"], extra_passed=True)
+
+    def test_probe_env_allow_list(self):
+        with mock.patch.object(rw.subprocess, "run", return_value=PROBE_REPLY) as run:
+            rw.probe_overhead("sonnet", 60)
+        self.check_env(n.upper() for n in run.call_args.kwargs["env"])
 
     def test_cli_pass_env_option(self):
         with mock.patch.object(rw, "PASS_ENV", []), mock.patch.object(sys, "argv", [
