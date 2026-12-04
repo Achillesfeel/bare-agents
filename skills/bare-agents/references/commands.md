@@ -62,6 +62,22 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py --volume middle"  # just the n
 - One launch runs at most 16 at once. For an upper setting above that, split the folders over two launches.
 - The plan's usage limit is not measured: start at low on a new plan, and widen with `--control` while a wave runs.
 - `--no-probe` skips the timing.
+- `--kind no-tools` with `--volume` prints the setting for one-shots and readers, which can run wider than doers.
+
+### Time limits
+
+Set `--timeout` from how long good runs of that kind really take. From 8,960 recorded runs, in seconds:
+
+| Kind and model | Half finish within | 95 in 100 within | 99 in 100 within | A sensible limit |
+|---|---|---|---|---|
+| One-shot or reader, any model | 4 to 20 | 18 to 45 | 46 to 65 | 900 (the default) |
+| Haiku doer | 69 | 182 | 1,061 | 1,200 |
+| Sonnet doer, medium | 222 | 1,650 | 2,229 | 2,700 (the default) |
+| Sonnet doer, high | 104 | 684 | 4,253 | 4,500 |
+| Opus doer, high | 234 | 2,099 | 3,274 | 3,600 |
+| Opus doer, extra high | 1,211 | 3,464 | 5,799 | 6,000 |
+
+A limit far above these only lengthens the wait when an agent hangs: 42 recorded runs sat until a limit of 1,200 to 2,400 seconds ended them.
 
 ## Run an orchestrator
 
