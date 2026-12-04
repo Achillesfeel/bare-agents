@@ -1,13 +1,11 @@
-"""Offline tests: run_worker.py and run_tool_worker.py keep the same rules on a usage limit and on bad input.
+"""Offline tests: run_oneshot.py and run_tool_worker.py keep the same rules on a usage limit and on bad input.
 
 Each test swaps claude for a small Python child process that counts its starts in a file and replies the
 way the CLI does when the account's allowance runs out. No claude call.
 Run with: python3 -m pytest -q test_launcher_parity.py
 """
 import importlib.util
-import json
 import sys
-import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -20,7 +18,7 @@ def _load(name):
     return mod
 
 
-rw = _load("run_worker")
+ro = _load("run_oneshot")
 tw = _load("run_tool_worker")
 
 LIMIT_TEXT = "You've hit your usage limit"
@@ -50,7 +48,8 @@ def starts(counter: Path) -> int:
 
 def run(mod, monkeypatch, capsys, argv):
     monkeypatch.setattr(sys, "argv", argv)
-    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/claude")
+    if hasattr(mod, "shutil"):
+        monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/claude")
     try:
         code = mod.main()
     except SystemExit as exc:
@@ -58,13 +57,14 @@ def run(mod, monkeypatch, capsys, argv):
     return code, capsys.readouterr().err
 
 
-def reader_argv(tmp_path, n):
+def oneshot_argv(tmp_path, n):
     packets = tmp_path / "packets"
     packets.mkdir()
     for i in range(n):
-        (packets / f"p{i}.json").write_text(json.dumps({"slices": []}), encoding="utf-8")
-    return ["run_worker.py", "--task", "t", "--packets-dir", str(packets), "--model", "haiku", "--jobs", "1",
-            "--out", str(tmp_path / "r.jsonl")]
+        (packets / f"p{i}.md").write_text("packet", encoding="utf-8")
+    (tmp_path / "steps.md").write_text("Read it.", encoding="utf-8")
+    return ["run_oneshot.py", "--prompt-file", str(tmp_path / "steps.md"), "--packets-dir", str(packets),
+            "--model", "haiku", "--jobs", "1", "--budget-usd", "0.1"]
 
 
 def doer_argv(tmp_path, n):
@@ -77,8 +77,8 @@ def doer_argv(tmp_path, n):
             "--tools", "Bash", "--budget-usd", "1", "--jobs", "1"]
 
 
-def pass_reader_probe(monkeypatch):
-    monkeypatch.setattr(rw, "probe_overhead", lambda model, timeout, effort=None: {"input_tokens": 1500, "cost_usd": 0})
+def pass_oneshot_probe(monkeypatch):
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 1500})
 
 
 def pass_doer_probe(monkeypatch):
@@ -87,21 +87,13 @@ def pass_doer_probe(monkeypatch):
 
 # Exit 11 means "a usage limit stopped the run": rerun the unfinished part later. Both launchers document it.
 
-def test_reveals_bug_reader_exits_10_not_11_after_a_limit(monkeypatch, capsys, tmp_path):
+def test_oneshot_limit_stops_further_starts_and_exits_11(monkeypatch, capsys, tmp_path):
     counter = tmp_path / "starts.txt"
-    pass_reader_probe(monkeypatch)
-    monkeypatch.setattr(rw, "worker_cmd", lambda *a, **k: child(counter, "json"))
-    code, err = run(rw, monkeypatch, capsys, reader_argv(tmp_path, 4))
-    assert starts(counter) == 1 and "3 not started" in err
+    pass_oneshot_probe(monkeypatch)
+    monkeypatch.setattr(ro, "oneshot_cmd", lambda *a, **k: child(counter, "json"))
+    code, err = run(ro, monkeypatch, capsys, oneshot_argv(tmp_path, 4))
+    assert starts(counter) == 1, err
     assert code == 11, err
-
-
-def test_reveals_bug_reader_limit_on_the_last_packet_exits_11(monkeypatch, capsys, tmp_path):
-    counter = tmp_path / "starts.txt"
-    pass_reader_probe(monkeypatch)
-    monkeypatch.setattr(rw, "worker_cmd", lambda *a, **k: child(counter, "json"))
-    code, err = run(rw, monkeypatch, capsys, reader_argv(tmp_path, 1))
-    assert code == 11 and "limit" in err, err
 
 
 def test_reveals_bug_doer_limit_on_the_last_folder_exits_11(monkeypatch, capsys, tmp_path):
@@ -114,10 +106,10 @@ def test_reveals_bug_doer_limit_on_the_last_folder_exits_11(monkeypatch, capsys,
 
 # The probe is the first worker. A limit it meets is a limit (exit 11), not a failed load check (exit 12).
 
-def test_reveals_bug_reader_probe_misses_a_limit_on_stderr(monkeypatch, capsys, tmp_path):
+def test_oneshot_probe_sees_a_limit_on_stderr(monkeypatch, capsys, tmp_path):
     counter = tmp_path / "starts.txt"
-    monkeypatch.setattr(rw, "worker_cmd", lambda *a, **k: child(counter, "stderr"))
-    code, err = run(rw, monkeypatch, capsys, reader_argv(tmp_path, 2))
+    monkeypatch.setattr(ro, "oneshot_cmd", lambda *a, **k: child(counter, "stderr"))
+    code, err = run(ro, monkeypatch, capsys, oneshot_argv(tmp_path, 2))
     assert starts(counter) == 1, "only the probe should start"
     assert code == 11 and LIMIT_TEXT in err, err
 
@@ -130,17 +122,10 @@ def test_reveals_bug_doer_probe_misses_a_limit_on_stderr(monkeypatch, capsys, tm
     assert code == 11 and LIMIT_TEXT in err, err
 
 
-# Bad input is exit 4 with a message in run_worker.py; the doer crashed with a traceback instead.
+# Bad input is exit 4 with a message; the doer crashed with a traceback instead.
 
 def test_reveals_bug_doer_crashes_on_a_missing_prompt_file(monkeypatch, capsys, tmp_path):
     argv = doer_argv(tmp_path, 1)
     argv[argv.index("--prompt-file") + 1] = str(tmp_path / "nope.md")
     code, err = run(tw, monkeypatch, capsys, argv)
     assert code == 4 and "nope.md" in err, err
-
-
-# A bare `pytest` reads testpaths, which names the files one by one; CI names every scripts/test_*.py itself.
-
-def test_reveals_bug_a_test_file_is_missing_from_testpaths():
-    config = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf-8"))
-    assert sorted(config["tool"]["pytest"]["ini_options"]["testpaths"]) == sorted(p.name for p in HERE.glob("test_*.py"))

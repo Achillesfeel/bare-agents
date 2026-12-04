@@ -35,7 +35,7 @@ while time.time() < end:
     time.sleep(0.2)
 """
 
-# The stand-in for claude. argv[1] is the mode, the rest the real command line (the prompt last).
+# The stand-in for claude. argv[1] is the mode, the rest the real command line (the prompt on stdin).
 # "tree": start the grandchild on ticks.txt in the folder, then wait 12 s as a stuck agent would.
 STAND_IN = r"""
 import json, subprocess, sys, time
@@ -198,21 +198,6 @@ class PerKey(Wave):
 def gaps(log):
     starts = [start for _, start, _ in log]
     return [b - a for a, b in zip(starts, starts[1:])]
-
-
-class Stagger(Wave):
-    def test_starts_are_at_least_stagger_apart(self):
-        log = self.recorder(2.5)
-        code, err, _ = self.launch(self.folders(["w0", "w1", "w2"]), "--stagger", "0.4", jobs="3")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(len(log), 3)
-        self.assertTrue(all(g >= 0.39 for g in gaps(log)), gaps(log))
-        self.assertLess(log[-1][1] - log[0][1], 2.5, "all three should have started while the first still ran")
-
-    def test_a_negative_stagger_is_refused(self):
-        code, err, _ = self.launch(self.folders(["w0"]), "--stagger", "-1")
-        self.assertEqual(code, 2, err)
-        self.assertIn("--stagger must be 0 or more", err)
 
 
 class Control(Wave):

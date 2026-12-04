@@ -1,57 +1,23 @@
 # Commands
 
-## Cut slices
+## Build packets
 
-Graph slices with Trailmark (ask the user before `uv run` first downloads
-trailmark 0.6.x):
-
-```bash
-uv run "${CLAUDE_SKILL_DIR}/scripts/build_slice_packet.py" --target-dir "{targetDir}" \
-  --symbol 'exact-node-id' --mode neighborhood --depth 1 --budget-tokens 8192 --format json
-```
-
-| Question | Mode | Depth |
-|---|---|---:|
-| Review one unit with its immediate context | `neighborhood` | 1 |
-| Who can reach this? | `upstream` | 2-4 |
-| What can this trigger? | `downstream` | 2-4 |
-| How does A reach B? | `path --peer <id>` | 10-20 |
-| Which entrypoint reaches this? | `entrypoint` | 10-20 |
-
-On an ambiguous name, use one of the exact node IDs it returns, never the first
-match. Use `--line-range FILE:START-END` for part of a large unit.
-
-Line-range slices, for any language, code paired with its tests, instruction
-files, or a whole tree:
+Packets come from the prefetch plugin, sized in bytes (an agent with no tools
+reads about 1.7 bytes a token of notes and 2.4 of code):
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/chunk_packets.py" --root "{targetDir}" \
-  --slice src/a.py:20-60 --context src/a.py:1-12 --out packets/a.json
-python3 "${CLAUDE_SKILL_DIR}/scripts/chunk_packets.py" --root "{targetDir}" \
-  --chunk-lines 200 --include '*.py' --out-dir packets/
+# one packet per folder: a file list and the start of each file
+python3 "<prefetch>/scripts/folder_packet.py" src/ tests/ --out-dir packets/ --max-bytes 300000
+# one packet per plain-language report: the code each report is about
+python3 "<prefetch>/scripts/meaning_packet.py" --root "{targetDir}" --reports-dir reports/ \
+  --out-dir packets/ --max-bytes 24000
 ```
-
-A `name.task` file beside `name.json` adds that slice's brief. Packet and answer
-formats: [slice-packet.md](slice-packet.md).
-
-## Run
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/run_worker.py" --task "$(cat task.txt)" \
-  --packets-dir packets/ --model sonnet --jobs 8 --effort medium --out results.jsonl
-```
-
-- `--model` (haiku, sonnet, opus, fable or a full claude-* ID) and, with
-  `--packets-dir`, `--jobs` (1-16) are required; there are no defaults.
-- Above 10 packets, `--confirm-count` must equal the packet count.
-- `--packet one.json` runs a single packet.
-- `--resume` with an existing `--out` skips packets that already have a result.
 
 ## How many at once
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py"                  # the reading and three settings, as JSON
-python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py --volume middle"  # just the number, for --jobs
+python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py" --volume middle  # just the number, for --jobs
 ```
 
 - It reads the logical processors, free memory and power state, and times a six-second probe: one busy core, then
@@ -59,10 +25,11 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py --volume middle"  # just the n
 - It prints `agents_at_once` with `low`, `middle` and `upper`, and `notes` saying why any were lowered: battery
   saver halves them, a processor that loses most of its speed with every core busy lowers them by 40%, and free
   memory caps them at about 300 MB an agent.
-- One launch runs at most 16 at once. For an upper setting above that, split the folders over two launches.
-- The plan's usage limit is not measured: start at low on a new plan, and widen with `--control` while a wave runs.
+- One launch runs at most 16 at once, so `--volume` never prints more than 16. Where the full reading's upper
+  setting is above that, split the folders over two launches.
+- The plan's usage limit is not measured: start at low on a new plan, and widen a doer wave with `--control` while it runs (one-shots have no `--control`).
 - `--no-probe` skips the timing.
-- `--kind no-tools` with `--volume` prints the setting for one-shots and readers, which can run wider than doers.
+- `--kind no-tools` with `--volume` prints the setting for one-shots, which can run wider than doers.
 
 ### Time limits
 
@@ -70,7 +37,7 @@ Set `--timeout` from how long good runs of that kind really take. From 8,960 rec
 
 | Kind and model | Half finish within | 95 in 100 within | 99 in 100 within | A sensible limit |
 |---|---|---|---|---|
-| One-shot or reader, any model | 4 to 20 | 18 to 45 | 46 to 65 | 900 (the default) |
+| One-shot, any model | 4 to 20 | 18 to 45 | 46 to 65 | 900 (the default) |
 | Haiku doer | 69 | 182 | 1,061 | 1,200 |
 | Sonnet doer, medium | 222 | 1,650 | 2,229 | 2,700 (the default) |
 | Sonnet doer, high | 104 | 684 | 4,253 | 4,500 |
@@ -84,7 +51,9 @@ A limit far above these only lengthens the wait when an agent hangs: 42 recorded
 One doer with only the prefetch skill, told which launcher it may call:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file orchestrator.md --dirs job/   --model sonnet --effort medium --tools Bash,Read,Write --skill "<prefetch skill folder>"   --budget-usd 3 --max-turns 40 --timeout 1800 --jobs 1 --out orchestrator.jsonl
+python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file orchestrator.md --dirs job/ \
+  --model sonnet --effort medium --tools Bash,Read,Write --skill "<prefetch skill folder>" \
+  --budget-usd 3 --max-turns 40 --timeout 1800 --jobs 1 --out orchestrator.jsonl
 ```
 
 `orchestrator.md` starts with `/prefetch` and gives the steps: build the packets with one prefetch script, fire one
@@ -92,7 +61,7 @@ no-tools branch per packet with `run_oneshot.py` (give it the full command and a
 each branch that answered "not in packet", and write the results as a table. Tell it to do each step with one
 script, and that it starts nothing but that launcher.
 
-## Run one-shot agents (no tools, plain text back)
+## Run one-shot agents (no tools, one answer back)
 
 Write the steps in one file and build one packet per agent: a text file that already
 holds everything the agent must read. The prefetch plugin's `folder_packet.py` and
@@ -115,9 +84,15 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/run_oneshot.py" --prompt-file steps.md \
 - The answer file holds the whole answer. An answer that runs past the output limit is
   continued in a second piece, and the launcher joins the pieces.
 - `--max-output-tokens` (default 32,000) is the longest answer. Raise it for a long file.
-- `--system` replaces the one-line system prompt ("You are a careful senior engineer.").
-  Keep it to one line: the steps belong in the prompt file.
-- `--timeout` is seconds per agent (default 1800). A one-shot starts no other process, so
+- `--contract`: the agent must answer with one JSON object holding `status`
+  (`complete`, `needs_context` or `cannot_answer`), `answer`, `evidence`,
+  `proposed_edits`, `missing_context` and `uncertainties`. The shape is added to the
+  prompt and checked; an answer that is not that object fails (its row gets
+  `"contract": {"ok", "errors", "warnings"}`). A cited file the packet does not
+  name is only a warning. On `needs_context`, send one fresh agent a packet with only
+  what it asked for.
+- The load limit is 3,000 tokens before the packet.
+- `--timeout` is seconds per agent (default 900). A one-shot starts no other process, so
   a timeout leaves nothing running.
 - To judge the answers, run your own script over the answer files, then build the second
   pass's packets from what it found and run the launcher again.
@@ -144,19 +119,14 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file task.md \
   in its folder. `--out` gets one summary line per agent.
 - Read every report, then check the claims yourself: `git -C <folder> diff`,
   re-run its cases, open its outputs. Merge only the fixes that hold.
-- Exit codes are the same as for readers. For doers, 10 means at least one agent
-  ended in an error. A doer run has no `--resume`: after exit 11, start again
-  with only the unfinished folders.
+- After exit 11, start again with only the unfinished folders: there is no `--resume`.
 - `--skill <folder>` (repeatable) copies one skill into every working folder and
   switches every other skill off at start-up, so the agent lists only what you
-  gave it. `--only-skills a,b` does the same for skills already in the folders
-  (with `--skills on`). The agent is told that the task names the `--skill`
-  skills, so they run without their ask-first question; `--only-skills` names
-  are kept but not named.
+  gave it. The agent is told that the task names those skills, so they run
+  without their ask-first question.
 - `--pulse-seconds` (default 120, at most 3600, 0 for off): how often the launcher prints which
   agents are running and for how long, how many finished and the cost so far.
 - The load limit is 12,000 tokens, or 15,000 with skills on.
-  `--max-overhead-tokens` changes it for one run.
 - The PreToolUse hooks in the user's `~/.claude/settings.json` are passed to
   every agent with `--settings`. The launcher prints how many it passed.
 - Agents get a filtered environment. `--pass-env NAME` (repeatable) lets one
@@ -184,10 +154,9 @@ for when). The load check then runs once for the wave.
 - `--per-key N` (needs `--key-file`; without it, exit 4): at most N agents of one key
   at once. When a slot frees, the first waiting folder whose key is under its cap
   starts; otherwise folder order is kept.
-- `--stagger SECONDS` (default 0): at least this long between two agent starts.
 - `--control FILE`: a JSON file the launcher reads about once a second while the
   wave runs. Keys, all optional: `jobs` (1-16), `per_key` (1 or more; needs
-  `--key-file`), `stagger` (0 or more), `pause` (`true`: start no new agent, running
+  `--key-file`), `stagger` (seconds between two starts, 0 to 3600), `pause` (`true`: start no new agent, running
   ones finish; `false`: carry on). A change applies to the next start and never
   stops a running agent. A missing file, bad JSON or a bad value changes nothing and
   is warned about once; the last good values stay. Each change prints one line:
@@ -196,14 +165,14 @@ for when). The load check then runs once for the wave.
 **Example: 40 folders over 6 projects.** Each folder holds `PROJECT.txt`, whose first
 line is its project's name, and one block of work. Sonnet, `Bash,Read,Write`, up to
 $0.60 each ($24 in all), 8 at a time to start, at most 3 per project, 2 seconds
-between starts:
+between starts (set in `wave.json`):
 
 ```bash
-echo '{"jobs": 8}' > wave.json
+echo '{"jobs": 8, "stagger": 2}' > wave.json
 python3 "${CLAUDE_SKILL_DIR}/scripts/run_tool_worker.py" --prompt-file block.md \
   --dirs blocks/*/ --model sonnet --effort medium --tools Bash,Read,Write \
   --budget-usd 0.6 --max-turns 60 --timeout 1200 --jobs 8 \
-  --key-file PROJECT.txt --per-key 3 --stagger 2 --control wave.json \
+  --key-file PROJECT.txt --per-key 3 --control wave.json \
   --confirm-count 40 --pulse-seconds 60 --out wave.jsonl
 ```
 
@@ -223,23 +192,10 @@ row is not `"ok": true`.
 
 | Exit | Meaning | Do |
 |---|---|---|
-| 0 | Every answer is the contract JSON | Judge them |
-| 10 | At least one reply was not the contract JSON | Do not use that one; rerun it or do the unit yourself |
-| 11 | Stopped on a usage, rate or model limit ("You've hit your Fable limit"), by the probe or any agent; no new agent starts after it, finished results are kept | Switch model or wait, then `--resume` (doers: rerun only the unfinished folders) |
-| 12 | The load check failed: an agent would load more than its limit before its slice or task (3,000 for readers, 12,000 for doers, 15,000 with skills on), or the probe agent failed for another reason, such as an expired login | Read the probe's error. A login: stop and ask the user. A load: find what reaches agents before running anything |
-| 4 | Bad input: a packet that is not a slice packet, an empty `--packets-dir`, a prompt file that cannot be read, or `--per-key` without `--key-file` | Fix the input |
-| 5 | A precondition failed: `claude` not on PATH, a reader `--out` exists without `--resume`, a doer folder missing, or the count not confirmed | Read the message, fix it, run again |
-
-A citation outside the slice, or input over the packet's estimate, is a warning
-on that answer, not a rejection: check it by hand. If a reader returns
-`needs_context`, send one fresh reader a packet with only what it asked for; if
-that still lacks context, do the unit yourself.
-
-## Trailmark errors
-
-- `symbol_not_found`, `ambiguous_symbol`: find or pick the exact node ID.
-- `anchor_exceeds_budget`: use a `--line-range`.
-- `path_not_found`: deepen only with a reason; otherwise report the gap.
-- `no_source`, `stale_source`, `path_outside_root`: do not send that slice.
-- `unsupported_trailmark`, `trailmark_analysis_failed`: ask before installing
-  0.6.x; fix the parser error before sending.
+| 0 | Every agent finished (one-shots: answered; with `--contract`, in the shape) | Judge the answers |
+| 10 | At least one agent failed: an error, a timeout, no answer, or a `--contract` answer not in the shape | Rerun that one or do the unit yourself |
+| 11 | Stopped on a usage, rate or model limit ("You've hit your Fable limit"), by the probe or any agent; no new agent starts after it, finished results are kept | Switch model or wait, then rerun only the unfinished ones |
+| 12 | The load check failed: an agent would load more than its limit before its task (3,000 for one-shots, 12,000 for doers, 15,000 with skills on), or the probe failed for another reason, such as an expired login | Read the probe's error. A login: stop and ask the user. A load: find what reaches agents before running anything |
+| 4 | Doers: a prompt file that cannot be read, or `--per-key` without `--key-file` | Fix the input |
+| 5 | `claude` not on PATH (one-shots and doers). Doers also: a folder missing, or the count not confirmed | Read the message, fix it, run again |
+| 2 | A usage error: a missing or bad option, a missing packet, or (one-shots) an unconfirmed count | Read the message |

@@ -56,7 +56,7 @@ def test_volume_prints_one_number(monkeypatch, capsys):
     cal.main(["--volume", "middle", "--kind", "no-tools"])
     assert capsys.readouterr().out.strip() == "16"        # one launch runs at most 16
     cal.main(["--volume", "upper", "--kind", "no-tools"])
-    assert capsys.readouterr().out.strip() == "27"
+    assert capsys.readouterr().out.strip() == "16"        # printed 27, which every launcher refused as --jobs
 
 
 def test_full_reading_is_json_with_the_three_settings(monkeypatch, capsys):
