@@ -44,6 +44,9 @@ MAX_OVERHEAD = 3000
 MAX_JOBS = 16
 CONFIRM_ABOVE = 10
 DEFAULT_MAX_OUTPUT = 32000
+DEFAULT_TIMEOUT = 900            # was 1800: a hung agent held its slot for half an hour; no good recorded run needed more than 662 s
+CANNOT_FIT_BYTES = 2_600_000     # 1,000,000 tokens at the loosest measured rate (2.45 bytes a token, numbered source code)
+WARN_BYTES = 1_300_000           # dense text (notes, tables, logs) ran at 1.6 to 1.8 bytes a token: above this it may be refused
 
 
 def oneshot_cmd(model: str, budget: float | None, effort: str | None, system: str) -> list[str]:
@@ -125,6 +128,9 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
     except OSError as exc:
         return row | {"error": f"cannot read the packet: {exc}"}
     row["prompt_bytes"] = len(prompt.encode("utf-8"))
+    if row["prompt_bytes"] > CANNOT_FIT_BYTES:
+        return row | {"error": f"not sent: {row['prompt_bytes'] / 1e6:.1f} MB cannot fit in one agent (about {CANNOT_FIT_BYTES / 1e6:.1f} MB "
+                               "is the most for source code, and about 1.3 MB for notes, tables or logs); split the packet"}
     start = time.time()
     try:
         proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
@@ -145,6 +151,9 @@ def run_one(cmd: list[str], env: dict, steps: str, packet: Path, out: Path, time
         row["answer_bytes"] = len(text.encode("utf-8"))
     if result.get("is_error") or not text:
         detail = str(result.get("result") or result.get("subtype") or "empty answer")[:300]
+        if "too long" in detail.lower():
+            detail = (f"too long for one agent at {row['prompt_bytes'] / 1e6:.2f} MB: split this packet in two. Notes, tables and logs "
+                      "hold more tokens in each byte than source code does. | " + detail)[:400]
         return row | {"error": detail, "limit_hit": bool(rw.LIMIT_PATTERN.search(detail))}
     row["ok"] = True
     return row
@@ -164,7 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--system", default=DEFAULT_SYSTEM, help="The agent's one-line system prompt")
     ap.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT,
                     help=f"The longest answer, in tokens (default {DEFAULT_MAX_OUTPUT:,})")
-    ap.add_argument("--timeout", type=int, default=1800, help="Seconds before one agent is stopped (default 1800)")
+    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                    help=f"Seconds before one agent is stopped (default {DEFAULT_TIMEOUT}). Of 2,400 recorded no-tools runs, 99 in 100 "
+                         "ended inside 65 seconds and the slowest good one took 662; raise it for a strong model writing a long answer")
     ap.add_argument("--out-dir", help="Where answers and results.jsonl go (default: `answers` beside the first packet)")
     ap.add_argument("--max-overhead-tokens", type=int, default=MAX_OVERHEAD)
     ap.add_argument("--confirm-count", type=int, help=f"Needed above {CONFIRM_ABOVE} packets: the number of packets")
@@ -192,6 +203,10 @@ def main(argv: list[str] | None = None) -> int:
     if len(packets) > CONFIRM_ABOVE and a.confirm_count != len(packets):
         ap.error(f"{len(packets)} packets: pass --confirm-count {len(packets)} to confirm a run this size")
 
+    big = [p.name for p in packets if p.stat().st_size + len(steps) > WARN_BYTES]
+    if big:
+        print(f"run_oneshot: {len(big)} packet(s) are over {WARN_BYTES / 1e6:.1f} MB ({', '.join(big[:4])}{'...' if len(big) > 4 else ''}): "
+              "source code this size fits, but notes, tables and logs may be refused as too long; halve those if they are", file=sys.stderr, flush=True)
     out_dir = Path(a.out_dir) if a.out_dir else packets[0].parent / "answers"
     out_dir.mkdir(parents=True, exist_ok=True)
     names = answer_names(packets)

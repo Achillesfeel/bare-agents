@@ -1,6 +1,6 @@
 ---
 name: bare-agents
-description: "Fires bare headless Claude agents on the user's own plan, one or many at once, each starting at a few hundred to a few thousand tokens instead of about 43,000. Three kinds: one-shot agents with no tools that answer from a packet in plain text, readers with no tools that return checked JSON about a slice of code, and doers with only the tools and skills you name that run tests and fix things in their own folders. A doer holding only the prefetch skill can run as a detached orchestrator that fetches and fires its own no-tools branches. Use when the user asks for many agents or workers at once, headless or bare Claude workers, an agent with no tools or only a prompt, an orchestrator, a cheap model run over every file, function or folder, how many agents their machine can run, or a fan-out to scan or review a codebase, hunt and fix bugs, summarise folders, check docs against code or live-test skills. Not for one plan run task by task with in-session subagents (subagent-driven-development). Asks before it starts unless you named it."
+description: "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each: one-shots with no tools, readers that return checked JSON, or doers with only the tools you name. Use for a fan-out over many files or folders. Asks first, with the cost, unless you named it."
 ---
 
 # Bare Agents
@@ -49,7 +49,9 @@ A bare agent starts with a one-line system prompt, no MCP servers, none of the u
 | Sorting a huge pile of notes or output into what to keep | A chain: Haiku one-shots read it all in packs; a script confirms every pick against the real lines; Sonnet judges the confirmed picks; Opus builds the script that acts on the list; a last script checks the result | Measured once: 28 MB read by Haiku for about $18, 57 picks confirmed by script in 0.6 seconds, the Opus builder done in 7 turns for $0.18 |
 | Staged review across models | Haiku reads, Sonnet proposes edits, Opus accepts or rejects | Check each tier before feeding the next |
 
-Effort: medium or high.
+Effort: medium or high for work that needs judgement. For a Haiku one-shot that only extracts or lists, use low: on the same eight packs it took 30% less time and cost 60% less, and 97% of its quotes were on the line it named, against 98% at medium.
+
+Most of what a no-tools agent writes is thinking: 69% of a Haiku reader's output at medium effort, 48% of a Sonnet reader's. Time follows output, so effort is the dial for speed. Setting a thinking limit in the environment changed nothing.
 
 ## How much one agent can read
 
@@ -86,7 +88,9 @@ It reads the processors, free memory and power state, runs a six-second probe, a
 
 - Start a new plan at low: the script cannot see the plan's usage limit.
 - Widen or narrow a running wave with `--control` instead of restarting it.
-- As one example, a laptop with 16 logical processors ran 6, 16 and 27 agents at once without slowing.
+- It gives two sets, because doers compete for the processor and no-tools agents only wait on the model. `--kind no-tools` picks the second.
+- As one example, on a laptop with 16 logical processors: doers 5, 10 and 16; one-shots and readers 6, 16 and 20.
+- Do not go above 20 side by side. In 8,960 recorded runs, one start in forty got no answer above 20, and none did at 20 or fewer. A doer's shell call took 10 seconds with one or two running, 22 with eleven to twenty, and 48 above twenty.
 
 ## A detached orchestrator
 
@@ -110,7 +114,7 @@ Launch it with `--tools Bash,Read,Write --skill <prefetch skill folder>`, and sa
 
 ## Launch card
 
-Fill in this line and show it with the plan, then wait for a yes:
+Fill in this line and show it with the plan. Wait for a yes only if you chose this skill yourself; if the user named it, go on:
 
 `login · model · effort · kind and tools · own folder · writes only in · may start agents · stops when · cap`
 

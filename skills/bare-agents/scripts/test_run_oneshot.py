@@ -144,3 +144,34 @@ def test_timeout_is_a_failed_row_not_a_crash(tmp_path, monkeypatch):
     assert run(tmp_path, "--packet", str(tmp_path / "a.md"), "--timeout", "5") == 10
     row = json.loads((tmp_path / "answers" / "results.jsonl").read_text(encoding="utf-8"))
     assert row["error"] == "timed out after 5s" and not row["ok"]
+
+
+def test_a_packet_that_cannot_fit_is_not_sent(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("x" * (ro.CANNOT_FIT_BYTES + 10), encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.subprocess, "run", lambda *a, **k: pytest.fail("a packet that cannot fit was sent"))
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 10
+    row = json.loads((tmp_path / "answers" / "results.jsonl").read_text(encoding="utf-8"))
+    assert "cannot fit" in row["error"] and "split" in row["error"]
+
+
+def test_a_dense_packet_gets_a_warning_before_the_run(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a.md").write_text("x" * (ro.WARN_BYTES + 10), encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stream(said("ok"), RESULT), ""))
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 0
+    assert "may be refused as too long" in capsys.readouterr().err
+
+
+def test_too_long_from_the_model_says_to_split(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("p", encoding="utf-8")
+    refused = {"type": "result", "is_error": True, "result": "Prompt is too long: the request is ~1125051 tokens (limit 1000000)", "usage": {}}
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stream(refused), ""))
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 10
+    row = json.loads((tmp_path / "answers" / "results.jsonl").read_text(encoding="utf-8"))
+    assert row["error"].startswith("too long for one agent") and "split this packet in two" in row["error"]
+
+
+def test_default_time_limit_is_fifteen_minutes():
+    assert ro.DEFAULT_TIMEOUT == 900
