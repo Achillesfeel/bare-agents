@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 (4 December 2026)
+
+- The plugin now shows as "Datasets Frontier Bare Agents", with a shorter description that claude.ai accepts (its limit is 500 characters).
+- No script or skill text changed.
+
 ## 1.5.0 (4 December 2026)
 
 - SKILL.md: **how much one agent can read** (packs sized in tokens; Haiku found 99 of 100 planted markers in packs up to 2.3 MB), **checking a finding exactly** through the prefetch bridge, and the **chain**: Haiku reads, a script confirms every pick, Sonnet judges what was confirmed, Opus builds.
