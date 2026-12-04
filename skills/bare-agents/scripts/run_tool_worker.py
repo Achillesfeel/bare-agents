@@ -1,78 +1,14 @@
 #!/usr/bin/env python3
-"""Run bare headless Claude agents that have tools, and optionally skills, one per working folder.
+"""Run doers: bare headless Claude agents with the tools (and optionally skills) you name, one per folder.
 
-run_worker.py runs read-only workers: no tools, one turn, a JSON answer. This launcher is for
-jobs a worker must *do*: run tests, build, render, edit files. Each worker is still bare. It gets
-its own short system prompt instead of Claude Code's, no MCP servers, none of the user's
-settings except the guards, and only the tools named with --tools.
-
-Guards: the PreToolUse hooks in the user's ~/.claude/settings.json (for example a hook that stops
-new copies of a repository, or one that keeps writes out of certain folders) are passed to every
-worker with --settings, so a worker is held to the same rules as the session that started it.
-There is no option to leave them out. Hooks add no tokens to a worker's start load.
-
-  --tools       built-in tools to give, e.g. "Bash,Read,Write,Edit,Glob,Grep". Required.
-                They are also granted by name (--allowedTools), so permission checks stay on.
-                This launcher never passes --dangerously-skip-permissions.
-  --skills      on: load the project skills in each folder's .claude/skills/ (adds the Skill
-                tool and --setting-sources project). Claude Code's bundled skills are listed too.
-  --skill       a skill folder (holding SKILL.md) to give every worker; repeatable. It is copied
-                into each folder's .claude/skills/, skills are turned on, and only the skills
-                given this way are kept. Start the prompt with /<skill-name> to load one for
-                certain; the others stay listed and start when the task calls for them. Their
-                names go into the worker's system prompt, so a skill that asks before it starts
-                goes straight on: you named it, and a worker has nobody to ask.
-  --only-skills with --skills on: comma-separated skill names to keep. Every other skill the worker
-                would list, bundled ones included, is switched off at start-up through
-                "skillOverrides" in the folder's .claude/settings.json, so it never loads. This
-                trims the list; it does not block a skill after it has loaded.
-  --model       haiku, sonnet, opus or fable (or a full claude-* ID). Required.
-  --effort      optional: low, medium, high, xhigh or max.
-  --budget-usd  spending cap per worker. Required.
-  --jobs        workers running at once (1-16). Above three or four only for a wide wave of slim
-                agents: see "Wide waves of slim agents" in SKILL.md.
-  --pulse-seconds  print a line this often while workers run: which are running, for how long,
-                how many finished and the cost so far (default 120, at most 3600; 0 turns it off).
-
-Wide waves (one launch, one load check, for a whole wave):
-  --key-file NAME  a folder's key is the first line of <folder>/NAME (for example the project it
-                works on); a folder without that file is its own key. Each result row gets "key".
-  --per-key N   with --key-file: at most N workers of one key at once. When a slot frees, the first
-                waiting folder whose key is under its cap starts; folder order is kept otherwise.
-  --stagger S   at least S seconds between two worker starts (default 0).
-  --control FILE  a JSON file read about once a second while the wave runs. Keys, all optional:
-                jobs (1-16), per_key (1 or more; needs --key-file), stagger (0 or more), pause (true:
-                start no new worker, running ones finish; false: carry on). A change applies to the
-                next start and never stops a running worker. A missing file, bad JSON or a bad value
-                changes nothing and is warned about once; each change is printed with its old value.
-
-Process trees: a worker and everything it starts are stopped together when its --timeout passes,
-and every running worker's tree is stopped when the launcher is interrupted or exits; anything a
-worker leaves running is stopped when it ends. On Windows each worker is in its own job object that
-kills on close, so this holds even if the launcher is killed hard (if a job object cannot be made,
-taskkill /T is used, and the launcher says so once). On POSIX each worker leads its own session and
-its process group is killed; SIGTERM and SIGHUP to the launcher stop the trees too.
-
-Measured start loads (Sonnet, before any work): no tools 1.5k tokens; skills on 5.2k;
-six tools 6.1k; skills and six tools 9.4k. A full in-session subagent starts near 43k.
-
-Load check: before any worker, one probe starts exactly as the real ones do, in the first
-folder, and replies to "Reply OK". If it loaded more than --max-overhead-tokens (default 12,000,
-or 15,000 with --skills on), no worker starts (exit 12).
-
-The prompt file is a template: {DIR} becomes the folder's absolute path and {NAME} its name.
-Each worker runs inside its folder. It writes result.json and stderr.txt there, and one summary
-line goes to --out.
+Each doer runs in its own folder with the user's PreToolUse guard hooks, permission checks on, and its whole
+process tree stopped on timeout or exit. One launch can run a wide wave (--key-file, --per-key, --control).
 
 Usage:
-  run_tool_worker.py --prompt-file task.md --dirs work/*/ --model sonnet --effort medium \
-      --tools Bash,Read,Write,Edit,Glob,Grep --skills on --budget-usd 3 --jobs 6 \
-      --confirm-count 19 --out live.jsonl
+  run_tool_worker.py --prompt-file task.md --dirs work/*/ --model sonnet --effort medium
+      --tools Bash,Read,Write --budget-usd 3 --jobs 6 --confirm-count 19 --out live.jsonl
 
-Exit codes: 0 every worker finished without error; 10 at least one ended in an error;
-11 stopped on a usage or rate limit; 12 the load check failed; 4 invalid input (prompt file
-unreadable, or --per-key without --key-file); 5 precondition; 2 usage. On POSIX, SIGTERM or
-SIGHUP ends the launcher with 128 + the signal number, after stopping every worker's tree.
+Flags, outputs and exit codes: references/commands.md
 """
 from __future__ import annotations
 
@@ -81,7 +17,6 @@ import collections
 import ctypes
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -91,56 +26,33 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bare  # noqa: E402
+from bare import CONFIRM_ABOVE, EFFORTS, LIMIT_PATTERN, MAX_JOBS, MODELS, check_model, load_tokens  # noqa: E402,F401
+
 SYSTEM_PROMPT = ("You are a bare worker in a throwaway folder. Do the task in the user message "
                  "inside the current folder only, then stop with a short report.")
 # Added when --skill names skills. The skills that ask before they start go on in a headless run
 # only when the task names them, and a worker cannot see the launcher's options.
 NAMED_SKILLS = (" The task names these skills: {names}. Start any of them that fits without asking first; "
                 "every other question or limit in a skill still holds.")
-MODELS = ("haiku", "sonnet", "opus", "fable")
-
-# Environment passed to workers: only what claude needs to run and sign in (Windows and POSIX), plus
-# ANTHROPIC_* settings. --pass-env NAME adds more names. Secrets such as GH_TOKEN stay out of the worker.
-# CLAUDE_* is named one by one, because a session puts its own token, socket and ids there.
-ENV_ALLOW = ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC", "PATHEXT",
-             "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-             "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_GIT_BASH_PATH",
-             # Windows facts about the machine, no secrets. Without them a tool in the worker expands
-             # %SystemDrive% or %ProgramData% to the literal text and writes into a folder of that name.
-             "SYSTEMDRIVE", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
-             "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH",
-             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
-ENV_PREFIXES = ("ANTHROPIC_",)
-# The session's own variables: --pass-env does not add these. Without CLAUDECODE a worker does not think it is nested.
-ENV_NEVER = re.compile(r"CLAUDECODE|CLAUDE_PID|CLAUDE_.*(MESSAGING|SESSION).*")
-PASS_ENV: list[str] = []
+PASS_ENV: list[str] = []   # from --pass-env
 
 
 def worker_env(extra: list[str] | None = None) -> dict[str, str]:
-    """The allow-listed part of os.environ, plus the names in extra (default: PASS_ENV from --pass-env)."""
-    wanted = {n.upper() for n in ENV_ALLOW} | {n.upper() for n in (PASS_ENV if extra is None else extra)}
-    return {k: v for k, v in os.environ.items()
-            if not ENV_NEVER.fullmatch(k.upper()) and (k.upper() in wanted or k.upper().startswith(ENV_PREFIXES))}
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+    return bare.worker_env(PASS_ENV if extra is None else extra)
+
+
 MAX_OVERHEAD = 12000
 MAX_OVERHEAD_SKILLS = 15000   # skills on: Claude Code's own skill list alone is about 6,000 tokens
 MAX_PULSE = 3600   # a very long wait overflows and would end the pulse
-CONFIRM_ABOVE = 10
-MAX_JOBS = 16   # one laptop did best at 15 to 16 slim agents at once, and worse at 20
 CONTROL_EVERY = 1.0   # seconds between two reads of the --control file
-LIMIT_PATTERN = re.compile(r"usage limit|rate limit|rate_limit|429|overloaded|limit reached|quota|hit your \S+ limit", re.I)
-
-
-def check_model(name: str) -> str:
-    if name in MODELS or re.fullmatch(r"claude-[a-z]+(?:-[0-9]+)+", name or ""):
-        return name
-    raise ValueError(f"choose a worker model: one of {', '.join(MODELS)}, or a full claude-* model ID (got {name!r})")
 
 
 def tool_list(tools: str, skills: bool) -> list[str]:
     names = [t.strip() for t in tools.split(",") if t.strip()]
     if not names:
-        raise ValueError("--tools must name at least one tool; for a tool-less worker use run_worker.py")
+        raise ValueError("--tools must name at least one tool; for a tool-less agent use run_oneshot.py")
     if skills and "Skill" not in names:
         names.insert(0, "Skill")
     return names
@@ -191,30 +103,11 @@ def worker_cmd(model: str, tools: list[str], skills: bool, budget: float, max_tu
     return cmd
 
 
-def load_tokens(outer: dict) -> int:
-    usage = outer.get("usage") or {}
-    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-
-
 def probe(cmd: list[str], folder: Path, timeout: int) -> dict:
-    """One worker started as the real ones are (but one turn), asked only to reply. Its input is the load each carries."""
-    env = worker_env()
+    """One worker started as the real ones are (but one turn), asked only to reply."""
     pcmd = list(cmd)
     pcmd[pcmd.index("--max-turns") + 1] = "1"
-    try:
-        proc = subprocess.run(pcmd + ["Reply OK"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=folder, env=env)
-    except subprocess.TimeoutExpired as exc:
-        return {"error": f"probe worker failed: {exc}"}
-    try:
-        outer = json.loads(proc.stdout)
-    except ValueError:
-        detail = (proc.stderr.strip() or proc.stdout.strip())[:300]
-        return {"error": f"probe worker failed (exit {proc.returncode}): {detail}",
-                "limit_hit": bool(LIMIT_PATTERN.search(detail))}
-    if outer.get("is_error"):
-        detail = str(outer.get("result") or outer.get("subtype"))[:300]
-        return {"error": f"probe worker ended with an error: {detail}", "limit_hit": bool(LIMIT_PATTERN.search(detail))}
-    return {"input_tokens": load_tokens(outer), "cost_usd": outer.get("total_cost_usd")}
+    return bare.probe(pcmd, env=worker_env(), timeout=timeout, cwd=folder)
 
 
 def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]:
@@ -235,7 +128,7 @@ def listed_skills(cmd: list[str], folder: Path, timeout: int = 120) -> list[str]
                 event = json.loads(line)
             except ValueError:
                 continue
-            if event.get("type") == "system" and event.get("subtype") == "init":
+            if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
                 return [str(s) for s in event.get("skills") or []]
     finally:
         timer.cancel()
@@ -249,7 +142,7 @@ def skills_to_hide(listed: list[str], keep: list[str]) -> list[str]:
     """Every listed skill that is not kept. Raises if a kept name is not listed (a typo would hide everything)."""
     missing = [k for k in keep if k not in listed]
     if missing:
-        raise ValueError(f"--only-skills names not found in the folder: {', '.join(missing)} (listed: {', '.join(listed)})")
+        raise ValueError(f"--skill names not found in the folder: {', '.join(missing)} (listed: {', '.join(listed)})")
     return [s for s in listed if s not in keep]
 
 
@@ -348,7 +241,7 @@ class WorkerTree:
     def __init__(self, args: list[str], cwd: Path, env: dict):
         extra = {} if os.name == "nt" else {"start_new_session": True}
         self.lock = threading.Lock()
-        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                      errors="replace", cwd=cwd, env=env, **extra)
         self.job = _windows_job(self.proc.pid) if os.name == "nt" else None
         with _LIVE_LOCK:
@@ -402,13 +295,13 @@ def kill_all_trees() -> None:
         tree.kill()
 
 
-def run_tree(args: list[str], *, cwd: Path, env: dict, timeout: float) -> subprocess.CompletedProcess:
+def run_tree(args: list[str], *, cwd: Path, env: dict, timeout: float, input: str = "") -> subprocess.CompletedProcess:
     """Like subprocess.run(capture_output=True, text=True), but a timeout stops the worker's whole process tree,
     and whatever the worker left running is stopped when it ends."""
     tree = WorkerTree(args, cwd, env)
     try:
         try:
-            out, err = tree.proc.communicate(timeout=timeout)
+            out, err = tree.proc.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
             tree.kill()
             tree.proc.communicate()
@@ -482,7 +375,7 @@ def run_one(cmd: list[str], folder: Path, template: str, timeout: int) -> dict:
     env = worker_env()
     row = {"folder": str(folder), "ok": False, "cost_usd": None, "turns": None, "report": None, "error": None}
     try:
-        proc = run_tree(cmd + [prompt], cwd=folder, env=env, timeout=timeout)
+        proc = run_tree(cmd, input=prompt, cwd=folder, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         row["error"] = f"timed out after {timeout}s"
         return row
@@ -516,8 +409,6 @@ def main() -> int:
     ap.add_argument("--key-file", metavar="NAME",
                     help="A folder's key is the first line of <folder>/NAME; a folder without it is its own key")
     ap.add_argument("--per-key", type=int, help="With --key-file: at most this many workers of one key at once")
-    ap.add_argument("--stagger", type=float, default=0, metavar="SECONDS",
-                    help=f"Least time between two worker starts (default 0, at most {MAX_PULSE})")
     ap.add_argument("--control", type=Path, metavar="FILE",
                     help="JSON file read about once a second while the wave runs: jobs, per_key, stagger, pause")
     ap.add_argument("--max-turns", type=int, default=100)
@@ -526,8 +417,6 @@ def main() -> int:
                     help="Print a progress line this often while workers run (default 120, at most 3600; 0 = off)")
     ap.add_argument("--skill", type=Path, action="append", default=[],
                     help="Skill folder to copy into every working folder and keep (repeatable); turns skills on")
-    ap.add_argument("--only-skills", help="With --skills on: comma-separated skills to keep; all others are switched off at start-up")
-    ap.add_argument("--max-overhead-tokens", type=int, help=f"Load limit (default {MAX_OVERHEAD}, or {MAX_OVERHEAD_SKILLS} with --skills on)")
     ap.add_argument("--confirm-count", type=int, help=f"Required above {CONFIRM_ABOVE} folders: the exact count")
     ap.add_argument("--out", type=Path, help="Append one JSON summary line per worker here")
     ap.add_argument("--pass-env", metavar="NAME", action="append", default=[],
@@ -547,8 +436,6 @@ def main() -> int:
         ap.error(str(e))
     if not 1 <= a.jobs <= MAX_JOBS:
         ap.error(f"--jobs must be between 1 and {MAX_JOBS}")
-    if not 0 <= a.stagger <= MAX_PULSE:
-        ap.error(f"--stagger must be 0 or more and at most {MAX_PULSE}")
     if a.per_key is not None and a.per_key < 1:
         ap.error("--per-key must be 1 or more")
     if a.per_key is not None and not a.key_file:
@@ -559,13 +446,9 @@ def main() -> int:
         ap.error("--budget-usd must be above 0")
     if not 0 <= a.pulse_seconds <= MAX_PULSE:
         ap.error(f"--pulse-seconds must be 0 or more and at most {MAX_PULSE}")
-    keep = [s.strip() for s in (a.only_skills or "").split(",") if s.strip()]
     named = list(dict.fromkeys(s.resolve().name for s in a.skill))
-    keep += [n for n in named if n not in keep]
-    if keep and a.skills != "on":
-        ap.error("--only-skills needs --skills on")
-    if a.max_overhead_tokens is None:
-        a.max_overhead_tokens = MAX_OVERHEAD_SKILLS if a.skills == "on" else MAX_OVERHEAD
+    keep = named   # --skill: only the skills given are kept
+    a.max_overhead_tokens = MAX_OVERHEAD_SKILLS if a.skills == "on" else MAX_OVERHEAD
     if shutil.which("claude") is None:
         print("run_tool_worker: the claude CLI is not on PATH", file=sys.stderr)
         return 5
@@ -649,7 +532,7 @@ def run_all(a, cmd: list[str], folders: list[Path], keep: list[str], template: s
     waiting = list(folders)
     busy: set[Path] = set()   # folders holding a slot: from the scheduler's start until their row is written
     keys = {f: folder_key(f, a.key_file) if a.key_file else str(f) for f in folders}
-    live = {"jobs": a.jobs, "per_key": a.per_key, "stagger": a.stagger, "pause": False}   # --control may change these
+    live = {"jobs": a.jobs, "per_key": a.per_key, "stagger": 0, "pause": False}   # --control may change these
     last_start = [float("-inf")]   # when the last worker really started
 
     def job(folder: Path):

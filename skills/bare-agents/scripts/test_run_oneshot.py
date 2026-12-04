@@ -68,8 +68,20 @@ def test_same_named_packets_get_different_answer_files(tmp_path):
     assert names == {a: "x-PACKET.answer.md", b: "y-PACKET.answer.md", c: "other.answer.md"}
 
 
+def test_answer_files_never_collide(tmp_path):
+    # p/a.md and p/a.txt, and x/q/P.md and y/q/P.md, each became one answer file and the second overwrote the first.
+    packets = [tmp_path / "p" / "a.md", tmp_path / "p" / "a.txt", tmp_path / "x" / "q" / "P.md", tmp_path / "y" / "q" / "P.md"]
+    names = ro.answer_names(packets)
+    assert len(set(names.values())) == 4, names
+
+
 def test_steps_come_before_the_packet():
     assert ro.build_prompt("Do this.\n\n", "# Packet") == "Do this.\n\n# Packet"
+
+
+@pytest.fixture(autouse=True)
+def claude_on_path(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/claude")
 
 
 def run(tmp_path, *extra):
@@ -101,14 +113,6 @@ def test_missing_packet_is_refused_before_anything_starts(tmp_path, capsys):
     assert "no such packet" in capsys.readouterr().err
 
 
-def test_a_heavy_start_stops_the_run(tmp_path, monkeypatch, capsys):
-    (tmp_path / "a.md").write_text("p", encoding="utf-8")
-    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 9000})
-    monkeypatch.setattr(ro, "run_one", lambda *a, **k: pytest.fail("an agent started after a failed load check"))
-    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 12
-    assert "load check failed: 9000" in capsys.readouterr().err
-
-
 def test_answer_and_row_are_written(tmp_path, monkeypatch):
     (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
     seen = {}
@@ -124,14 +128,6 @@ def test_answer_and_row_are_written(tmp_path, monkeypatch):
     assert (out / "a.answer.md").read_text(encoding="utf-8") == "part one. part two."
     row = json.loads((out / "results.jsonl").read_text(encoding="utf-8"))
     assert row["ok"] and row["input_tokens"] == 213 and row["output_tokens"] == 40 and row["cost_usd"] == 0.5
-
-
-def test_a_usage_limit_stops_the_run_with_exit_11(tmp_path, monkeypatch):
-    (tmp_path / "a.md").write_text("p", encoding="utf-8")
-    limit = {"type": "result", "is_error": True, "result": "You hit your usage limit", "usage": {}}
-    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
-    monkeypatch.setattr(ro.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stream(limit), ""))
-    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 11
 
 
 def test_timeout_is_a_failed_row_not_a_crash(tmp_path, monkeypatch):
@@ -175,3 +171,99 @@ def test_too_long_from_the_model_says_to_split(tmp_path, monkeypatch):
 
 def test_default_time_limit_is_fifteen_minutes():
     assert ro.DEFAULT_TIMEOUT == 900
+
+
+# --contract: the reader's JSON shape, checked on a one-shot's answer (run_worker.py folded in here).
+
+def good(**over):
+    obj = {"status": "complete", "answer": "x", "evidence": [], "proposed_edits": [],
+           "missing_context": [], "uncertainties": []}
+    return obj | over
+
+
+def test_contract_answer_passes_and_cites_a_file_in_the_packet():
+    warns = []
+    obj = good(evidence=[{"claim": "c", "file": "a.py", "start_line": 1, "end_line": 2}])
+    assert ro.check_contract(obj, "### a.py\ncode", warns) == [] and warns == []
+
+
+def test_contract_citation_the_packet_does_not_name_is_a_warning_not_a_rejection():
+    warns = []
+    obj = good(proposed_edits=[{"file": "b.py", "start_line": 1, "end_line": 1, "replacement": "", "rationale": ""}])
+    assert ro.check_contract(obj, "### a.py", warns) == [] and any("proposed_edits cites b.py" in w for w in warns)
+
+
+def test_contract_missing_field_bad_status_and_prose_fail():
+    obj = good(status="done")
+    del obj["uncertainties"]
+    errs = ro.check_contract(obj, "", [])
+    assert any("missing field 'uncertainties'" in e for e in errs) and any("status must be one of" in e for e in errs)
+    assert ro.parse_answer('Here you go: {"status": "complete"}', []) is None
+    assert ro.check_contract(None, "", []) == ["answer is not a single JSON object"]
+
+
+def test_contract_fenced_json_is_accepted_with_a_warning():
+    warns = []
+    assert ro.parse_answer('```json\n{"status": "complete"}\n```', warns) == {"status": "complete"}
+    assert "code fence" in warns[0]
+
+
+def test_contract_run_puts_the_shape_in_the_prompt_and_fails_a_prose_answer(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
+    seen = {}
+
+    def fake_run(cmd, input, **kw):
+        seen["prompt"], seen["system"] = input, cmd[cmd.index("--system-prompt") + 1]
+        return subprocess.CompletedProcess(cmd, 0, stream(said("not json"), RESULT), "")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.subprocess, "run", fake_run)
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md"), "--contract") == 10
+    assert '"status"' in seen["prompt"] and seen["prompt"].endswith("the packet") and "JSON" in seen["system"]
+    row = json.loads((tmp_path / "answers" / "results.jsonl").read_text(encoding="utf-8"))
+    assert not row["ok"] and row["contract"]["errors"] == ["answer is not a single JSON object"]
+
+
+def test_contract_run_with_a_good_answer_exits_0(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
+    monkeypatch.setattr(ro, "probe", lambda cmd, env, timeout: {"input_tokens": 700})
+    monkeypatch.setattr(ro.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stream(said(json.dumps(good())), RESULT), ""))
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md"), "--contract") == 0
+
+
+def test_limit_messages_are_recognised():
+    for text in ("Claude usage limit reached", "429 Too Many Requests", "rate_limit_error",
+                 "You've hit your Fable limit · resets Dec 2, 3pm (UTC). Switch to another model to continue."):
+        assert ro.LIMIT_PATTERN.search(text)
+    assert not ro.LIMIT_PATTERN.search("worker timed out")
+
+
+def test_worker_model_must_be_chosen():
+    for ok in ("haiku", "sonnet", "opus", "fable", "claude-opus-5-5", "claude-haiku-5-5"):
+        assert ro.bare.check_model(ok) == ok
+    for bad in ("", "gpt-5", "best", "opusplan", "sonnet[1m]"):
+        with pytest.raises(ValueError):
+            ro.bare.check_model(bad)
+
+
+def test_command_is_stripped_and_effort_optional():
+    cmd = ro.oneshot_cmd("haiku", None, None, "s")
+    for flag in ("--disable-slash-commands", "--strict-mcp-config", "--setting-sources"):
+        assert flag in cmd
+    assert "--effort" not in cmd and "--max-budget-usd" not in cmd
+    assert cmd[cmd.index("--model") + 1] == "haiku"
+
+
+@pytest.mark.parametrize("field,value", [("answer", 3), ("evidence", 3), ("evidence", "text"), ("proposed_edits", True),
+                                         ("missing_context", {}), ("uncertainties", None)])
+def test_contract_wrong_field_type_fails_without_raising(field, value):
+    errors = ro.check_contract(good(**{field: value}), "", [])
+    assert any(f"field '{field}' must be" in e for e in errors), errors
+
+
+def test_claude_not_on_path_is_a_message_and_exit_5(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a.md").write_text("the packet", encoding="utf-8")
+    monkeypatch.setattr(ro.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ro.subprocess, "run", lambda *a, **k: pytest.fail("a process was started"))
+    assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 5
+    assert "run_oneshot: the claude CLI is not on PATH" in capsys.readouterr().err

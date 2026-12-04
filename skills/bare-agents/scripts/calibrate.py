@@ -7,7 +7,7 @@ whether the processor keeps its speed when every core is busy, and prints three 
 
 There are two sets, because the two kinds of agent load a machine differently:
   doers      run shell commands and tests, so they compete for the processor      low 5, middle 10, upper 16
-  no tools   one-shots and readers only wait on the model                         low 6, middle 16, upper 20
+  no tools   one-shots only wait on the model                         low 6, middle 16, upper 20
 Those numbers are for one measured machine (a laptop with 16 logical processors and 32 GB), from 8,960 recorded
 runs: a doer's shell call took about 10 seconds with one or two agents running, 14 to 15 with three to ten, 22 with
 eleven to twenty and 48 above twenty, while reading and writing files did not slow at all. Above twenty side by
@@ -16,7 +16,7 @@ processors, capped by free memory (about 300 MB an agent) and lowered when the p
 
 Usage:
   calibrate.py                    print the reading and the three settings as JSON
-  calibrate.py --volume middle    print only the number for that setting (for --jobs); add --kind no-tools for one-shots and readers
+  calibrate.py --volume middle    print only the number for that setting (for --jobs); add --kind no-tools for one-shots
   calibrate.py --no-probe         skip the timed probe (about 6 seconds)
 The plan's usage limit is not something this script can see: start at low on a new plan and widen from there.
 """
@@ -127,7 +127,7 @@ def reading(run_probe: bool = True) -> dict:
     notes.append("The plan's usage limit is not measured here: start at low on a new plan and widen while the wave runs.")
     return {"machine": {"logical_processors": cores, "memory_mb": total, "memory_free_mb": avail, **pw}, "probe": pr,
             "agents_at_once": chosen, "no_tools_at_once": quiet, "notes": notes,
-            "example": "Scaled from one laptop with 16 logical processors: doers 5, 10 and 16 at once; one-shots and readers 6, 16 and 20."}
+            "example": "Scaled from one laptop with 16 logical processors: doers 5, 10 and 16 at once; one-shots 6, 16 and 20."}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     r = reading(not a.no_probe)
     if a.volume:
         chosen = r["agents_at_once" if a.kind == "doers" else "no_tools_at_once"]
-        print(min(chosen[a.volume], LAUNCHER_LIMIT) if a.volume != "upper" else chosen["upper"])
+        print(min(chosen[a.volume], LAUNCHER_LIMIT))   # every launcher refuses --jobs above LAUNCHER_LIMIT
     else:
         print(json.dumps(r, indent=1))
     return 0

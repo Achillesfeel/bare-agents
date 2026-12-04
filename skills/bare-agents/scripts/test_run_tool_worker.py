@@ -3,6 +3,7 @@ Run with: python3 -m pytest -q test_run_tool_worker.py
 """
 import importlib.util
 import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -31,8 +32,35 @@ def test_skills_on_loads_project_skills_and_adds_the_skill_tool():
     assert "--effort" not in cmd
 
 
-def test_empty_tool_list_points_to_run_worker():
-    with pytest.raises(ValueError, match="run_worker.py"):
+GROUPS = [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": 'pwsh -File "C:/a b/guard.ps1"'}]}]
+
+
+def _settings(tmp_path, data) -> Path:
+    p = tmp_path / "settings.json"
+    p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_guard_hooks_reads_only_the_pretooluse_groups(tmp_path):
+    assert tw.guard_hooks(_settings(tmp_path, {"hooks": {"PreToolUse": GROUPS, "Stop": [{"hooks": []}]}})) == GROUPS
+
+
+@pytest.mark.parametrize("data", [{"model": "x"}, "{not json", {"hooks": {"PreToolUse": {"a": 1}}}, [1, 2], None])
+def test_guard_hooks_is_empty_for_no_hooks_or_a_bad_file(tmp_path, data):
+    assert tw.guard_hooks(tmp_path / "nope.json" if data is None else _settings(tmp_path, data)) == []
+
+
+def test_guard_settings_file_holds_only_the_guards_and_none_without_hooks():
+    out = tw.write_guard_settings(GROUPS)
+    try:
+        assert json.loads(out.read_text(encoding="utf-8")) == {"hooks": {"PreToolUse": GROUPS}}
+    finally:
+        out.unlink()
+    assert tw.write_guard_settings([]) is None
+
+
+def test_empty_tool_list_points_to_run_oneshot():
+    with pytest.raises(ValueError, match="run_oneshot.py"):
         tw.tool_list(" , ", False)
 
 
@@ -65,14 +93,6 @@ def test_budget_and_model_are_required(monkeypatch, capsys, tmp_path):
     assert code == 2 and "choose a worker model" in err
 
 
-def test_heavy_probe_starts_no_worker(monkeypatch, capsys, tmp_path):
-    started = []
-    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 43000, "cost_usd": 0.1})
-    monkeypatch.setattr(tw, "run_one", lambda *a, **k: started.append(a))
-    code, err = _main(monkeypatch, capsys, *_base(tmp_path))
-    assert code == 12 and not started and "43000" in err
-
-
 def test_many_folders_need_a_confirmed_count(monkeypatch, capsys, tmp_path):
     code, err = _main(monkeypatch, capsys, *_base(tmp_path, 11))
     assert code == 5 and "--confirm-count 11" in err
@@ -82,8 +102,8 @@ def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
     seen = []
     monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
 
-    def fake_run(cmd, cwd=None, **k):
-        seen.append((cmd[-1], Path(cwd).name))
+    def fake_run(cmd, cwd=None, input="", **k):
+        seen.append((input, Path(cwd).name))
         reply = {"is_error": False, "result": "VERDICT: WORKS", "num_turns": 3, "total_cost_usd": 0.5}
         return type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 0})()
 
@@ -96,17 +116,6 @@ def test_runs_each_folder_and_fills_the_template(monkeypatch, capsys, tmp_path):
     rows = [json.loads(l) for l in out.read_text().splitlines()]
     assert all(r["ok"] and r["report"] == "VERDICT: WORKS" for r in rows)
     assert (tmp_path / "w0" / "result.json").is_file()
-
-
-def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
-    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
-    reply = {"is_error": True, "subtype": "error", "result": "You've hit your usage limit"}
-    monkeypatch.setattr(tw, "run_tree",   # was subprocess.run; see test_runs_each_folder_and_fills_the_template
-                        lambda *a, **k: type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 1})())
-    base = _base(tmp_path, 3)
-    base[base.index("--jobs") + 1] = "1"
-    code, err = _main(monkeypatch, capsys, *base)
-    assert code == 11 and "stopped on a limit" in err
 
 
 def test_skills_to_hide_keeps_only_the_named():
@@ -160,8 +169,7 @@ def test_reveals_bug_a_skill_given_with_skill_is_named_to_the_worker(monkeypatch
 
 
 def test_without_skill_no_skill_is_named(monkeypatch, capsys, tmp_path):
-    # --only-skills trims the list; it does not say which skill the task is for.
-    assert _system_prompt(monkeypatch, capsys, *_base(tmp_path), "--skills", "on", "--only-skills", "retro") == tw.SYSTEM_PROMPT
+    assert _system_prompt(monkeypatch, capsys, *_base(tmp_path), "--skills", "on") == tw.SYSTEM_PROMPT
 
 
 def _pulse_run(monkeypatch, capsys, tmp_path, *extra, hold="w0"):
@@ -215,3 +223,26 @@ def test_reveals_bug_a_pulse_too_long_to_wait_for_is_accepted(monkeypatch, capsy
     monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 43000, "cost_usd": 0})
     got, err = _main(monkeypatch, capsys, *_base(tmp_path), "--pulse-seconds", seconds)
     assert got == code and ("--pulse-seconds must be 0 or more" in err) == (code == 2), err
+
+
+def test_starts_under_isolated_python():
+    # -I leaves the script's own folder off sys.path, so the launcher has to add it before importing bare.
+    script = Path(__file__).resolve().parent / "run_tool_worker.py"
+    proc = subprocess.run([sys.executable, "-I", str(script), "--help"], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_limit_hit_stops_further_starts(monkeypatch, capsys, tmp_path):
+    started = []
+    monkeypatch.setattr(tw, "probe", lambda cmd, folder, timeout: {"input_tokens": 6000, "cost_usd": 0.01})
+    reply = {"is_error": True, "subtype": "error", "result": "You've hit your usage limit"}
+
+    def fake_run(*a, **k):
+        started.append(1)
+        return type("P", (), {"stdout": json.dumps(reply), "stderr": "", "returncode": 1})()
+
+    monkeypatch.setattr(tw, "run_tree", fake_run)
+    base = _base(tmp_path, 3)
+    base[base.index("--jobs") + 1] = "1"
+    code, err = _main(monkeypatch, capsys, *base)
+    assert code == 11 and len(started) == 1 and "stopped on a limit, 2 not started" in err, err

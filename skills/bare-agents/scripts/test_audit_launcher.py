@@ -20,15 +20,16 @@ def _load(name):
 
 
 tw = _load("run_tool_worker")
-rw = _load("run_worker")
+ro = _load("run_oneshot")
 
-# argv[1] is the mode; the rest is the real claude command line. The last argument is the prompt, and
+# argv[1] is the mode; the rest is the real claude command line. The prompt comes on stdin, and
 # "Reply OK" marks the load check. The report of a worker is what it found in its --settings file.
 CHILD = r"""
 import json, pathlib, sys, time
 mode, args = sys.argv[1], sys.argv[2:]
 here = pathlib.Path.cwd()
-probe = args[-1] == "Reply OK"
+prompt = "" if "stream-json" in args else sys.stdin.read()
+probe = prompt == "Reply OK"
 if "stream-json" in args:
     skills = sorted(p.name for p in (here / ".claude" / "skills").iterdir()) + ["dataviz"]
     print(json.dumps({"type": "system", "subtype": "init", "skills": skills}))
@@ -84,17 +85,22 @@ def test_probe_failure_that_is_not_a_limit_exits_12(monkeypatch, capsys, tmp_pat
     assert code == 12 and rows == [] and "boom" in err, err
 
 
-def test_reader_load_limit_is_the_documented_3000(monkeypatch, capsys, tmp_path):
-    (tmp_path / "p.json").write_text(json.dumps({"slices": []}), encoding="utf-8")
+def test_oneshot_load_limit_is_the_documented_3000(monkeypatch, capsys, tmp_path):
+    (tmp_path / "p.md").write_text("packet", encoding="utf-8")
+    (tmp_path / "steps.md").write_text("Read it.", encoding="utf-8")
     started = []
-    monkeypatch.setattr(rw.shutil, "which", lambda name: "/usr/bin/claude")
-    monkeypatch.setattr(rw, "probe_overhead", lambda *a, **k: {"input_tokens": 3001, "cost_usd": 0})
-    monkeypatch.setattr(rw, "run_one", lambda *a, **k: started.append(a) or {
-        "worker": None, "validation": {"ok": True, "errors": [], "warnings": []}, "usage": {}})
-    monkeypatch.setattr(sys, "argv", ["run_worker.py", "--task", "t", "--packet", str(tmp_path / "p.json"),
-                                      "--model", "haiku"])
-    code = rw.main()
+    monkeypatch.setattr(ro.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(ro, "probe", lambda *a, **k: {"input_tokens": 3001})
+    monkeypatch.setattr(ro, "run_one", lambda *a, **k: started.append(a) or {"ok": True})
+    code = ro.main(["--prompt-file", str(tmp_path / "steps.md"), "--packet", str(tmp_path / "p.md"), "--model", "haiku",
+                    "--budget-usd", "0.1"])
     assert code == 12 and started == [], capsys.readouterr().err
+    monkeypatch.setattr(ro, "probe", lambda *a, **k: {"input_tokens": 3000})
+    monkeypatch.setattr(ro, "run_one", lambda *a, **k: started.append(a) or
+                        {"ok": True, "seconds": 0, "input_tokens": 3000, "output_tokens": 1, "cost_usd": 0})
+    code = ro.main(["--prompt-file", str(tmp_path / "steps.md"), "--packet", str(tmp_path / "p.md"), "--model", "haiku",
+                    "--budget-usd", "0.1"])
+    assert code == 0 and len(started) == 1, capsys.readouterr().err
 
 
 def test_guard_hooks_reach_the_started_agent(monkeypatch, capsys, tmp_path):
