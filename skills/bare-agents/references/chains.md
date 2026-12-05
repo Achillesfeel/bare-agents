@@ -99,6 +99,9 @@ A pick is kept only when those words are found there. Picks that are not are thr
   It reads the copy in `output/src`.
 - **The bridge check**: with `--live-index FOLDER --bridge PATH`, each pick goes to prefetch's
   `bridge.py FOLDER confirm PATH LINE "words"`, which answers from the live directory.
+  The script loads the bridge once and asks for every pick from its own process.
+  A bridge it cannot load safely runs as one process a pick, as before; the answers are the same.
+  Measured once, on a test holder: 60 picks in 0.26 s, against 7.5 s with one process a pick.
   The live directory must hold the source root's files at the same relative paths.
   If the live index is not live, the chain stops with exit 5.
   Use it when prefetch already holds the folder open: the same check every other agent uses.

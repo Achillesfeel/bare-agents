@@ -47,7 +47,7 @@ STATUSES = ("complete", "needs_context", "cannot_answer")
 MAX_OVERHEAD = 3000
 DEFAULT_MAX_OUTPUT = 32000
 DEFAULT_TIMEOUT = 900            # was 1800: a hung agent held its slot for half an hour; no good recorded run needed more than 662 s
-CANNOT_FIT_BYTES = 2_600_000     # 1,000,000 tokens at the loosest measured rate (2.45 bytes a token, numbered source code)
+CANNOT_FIT_BYTES = 2_400_000     # 1,000,000 tokens at the loosest measured rate (2.4 bytes a token, numbered source code)
 WARN_BYTES = 1_300_000           # dense text (notes, tables, logs) ran at 1.6 to 1.8 bytes a token: above this it may be refused
 
 

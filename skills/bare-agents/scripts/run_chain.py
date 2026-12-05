@@ -42,7 +42,8 @@ nothing starts, unless --over-cap-ok is given. Only the stages that will run are
 
 The pick check: by default the script looks for the pick's words on its line (or within three lines of it).
 With --live-index and --bridge, each pick goes to `bridge.py INDEX confirm PATH LINE "words"` instead; the live
-directory must hold the source root's files at the same relative paths.
+directory must hold the source root's files at the same relative paths. The bridge's `call` is imported once and
+every pick asked in this process; a bridge that cannot be imported safely runs as one process a pick.
 
 Exit codes: 0 done; 1 apply left one or more edits out; 2 bad usage or config; 3 over the cap, nothing started;
 4 an agent stage failed (the launcher exited other than 0 or 10); 5 the live index is not live.
@@ -50,6 +51,10 @@ Results go in the output folder: w1..w4 (packets, answers, launch.log, picks.jso
 (SUMMARY.md, <workflow>-edits.json, <workflow>-FINAL.md, APPLY.md).
 """
 import argparse
+import ast
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
@@ -175,6 +180,43 @@ def fit(before, body):
         if cand.strip() and body.count(cand) == 1:
             return cand, pre
     return None, 0
+
+
+def load_bridge(path):
+    """prefetch's bridge.py as a module, so every pick is confirmed in this process; None when it cannot be.
+
+    It is imported only when its top level holds nothing that runs at import: a docstring, imports, plain
+    names, functions, classes and the `if __name__ == "__main__":` guard. It must define `call`.
+    No .pyc is written beside it."""
+    try:
+        src = Path(path).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+    except (OSError, ValueError, SyntaxError):
+        return None
+    guard = "__name__ == '__main__'"
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, ast.If) and ast.unparse(node.test).replace('"', "'") == guard:
+            continue
+        return None
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "call" for n in tree.body):
+        return None
+    spec = importlib.util.spec_from_file_location("run_chain_bridge", path)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:  # noqa: BLE001  any failure to load means: use one process a pick, as before
+        return None
+    finally:
+        sys.dont_write_bytecode = was
+    return mod if callable(getattr(mod, "call", None)) else None
 
 
 def resolve(path, pool):
@@ -336,6 +378,27 @@ class Chain:
         return (rel, hits[0]) if len(hits) == 1 else None
 
     def bridge_confirms(self, rel, n, words):
+        """Confirm one pick: through the bridge's own `call`, imported once, or else one bridge process a pick."""
+        if not hasattr(self, "_bridge"):
+            self._bridge = load_bridge(self.args.bridge)
+        if self._bridge is not None:
+            return self.confirm_in_process(self._bridge, rel, n, words)
+        return self.confirm_by_process(rel, n, words)
+
+    def confirm_in_process(self, mod, rel, n, words):
+        # The same request `bridge.py INDEX confirm PATH LINE "words"` sends, and the same verdict: CONFIRMED or not.
+        # bridge.call prints and exits 3 when the index is not live, 4 when the holder refuses.
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(said):
+                out = mod.call(str(self.args.live_index), "/confirm", {"path": rel, "line": int(n), "quote": words})
+        except SystemExit as exc:
+            if exc.code == 3:
+                raise Stop(5, f"the live index {self.args.live_index} is not live: {said.getvalue().strip()[:300]}")
+            return False
+        return bool(isinstance(out, dict) and out.get("confirmed"))
+
+    def confirm_by_process(self, rel, n, words):
         cmd = [sys.executable, "-I", "-B", str(self.args.bridge), str(self.args.live_index), "confirm", rel, str(n), words]
         r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
         out = r.stdout.decode("utf-8", "replace")
@@ -406,7 +469,10 @@ class Chain:
                     picks[s].append({"id": f"{s}-{lens}-{len(picks[s]) + 1}", "path": hit[0], "line": hit[1],
                                      "words": p[3], "rule": p[4], "why": p[5]})
         dump(self.out / "w1/picks.json", picks)
-        how = "by bridge.py on the live index" if self.args.bridge else "by the script"
+        how = "by the script"
+        if self.args.bridge:
+            how = "by bridge.py on the live index, " + (
+                "in this process" if getattr(self, "_bridge", None) is not None else "one process a pick")
         self.stat.append(f"    picks: {raw} handed back, {raw - bad} confirmed on their line, {bad} thrown out ({how})")
 
     def w2(self):
