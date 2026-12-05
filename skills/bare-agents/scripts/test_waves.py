@@ -185,8 +185,10 @@ class PerKey(Wave):
         code, err, _ = self.launch(dirs, "--key-file", "KEY.txt", "--per-key", "1", jobs="2")
         self.assertEqual(code, 0, err)
         # a2 waits for a1 (same key); b1 takes the free slot; when a1 ends (well before b1), a2 comes before c1,
-        # as in the folder order.
-        self.assertEqual([name for name, *_ in log], ["a1", "b1", "a2", "c1"])
+        # as in the folder order. a1 and b1 start in two threads at the same moment, so either may be noted first.
+        names = [name for name, *_ in log]
+        self.assertEqual(sorted(names[:2]), ["a1", "b1"])
+        self.assertEqual(names[2:], ["a2", "c1"])
 
     def test_folder_order_is_kept_without_keys(self):
         log = self.recorder(0.05)

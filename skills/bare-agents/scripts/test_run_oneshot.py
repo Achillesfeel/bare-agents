@@ -3,6 +3,7 @@ No agent is started; run with: python -m pytest -q test_run_oneshot.py
 """
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -267,3 +268,23 @@ def test_claude_not_on_path_is_a_message_and_exit_5(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(ro.subprocess, "run", lambda *a, **k: pytest.fail("a process was started"))
     assert run(tmp_path, "--packet", str(tmp_path / "a.md")) == 5
     assert "run_oneshot: the claude CLI is not on PATH" in capsys.readouterr().err
+
+
+def test_the_size_limits_agree_with_the_page_and_the_measured_packs():
+    """The owner's packs (5 Dec): 2 MB packs of notes, 1.1 to 1.27 million tokens, were refused by 12 of 16 Haiku
+    readers ("limit 1000000"); a 951,437-token pack went through; re-cut packs of 0.5 to 0.64 million were all read.
+    So: the warning comes before notes pass the page's "keep it under" figure, and the refusal before even source
+    code, the loosest rate on the page, passes the model's limit. Tokens are counted by the page's own figures."""
+    model_limit = 1_000_000
+    page = (Path(__file__).resolve().parent.parent / "SKILL.md").read_text(encoding="utf-8")
+    part = page.split("## How much one agent can read")[1].split("\n## ")[0]
+    keep = int(re.search(r"Keep it under about ([\d,]+)", part)[1].replace(",", ""))
+    code = float(re.search(r"source code runs at about ([\d.]+) bytes a token", part)[1])
+    notes = float(re.search(r"logs run at about ([\d.]+)", part)[1])
+    warn_mb, refuse_mb = (float(x) for x in re.search(r"warns above ([\d.]+) MB and refuses to send a packet above ([\d.]+) MB", part).groups())
+    assert warn_mb * 1e6 == ro.WARN_BYTES
+    assert refuse_mb * 1e6 == ro.CANNOT_FIT_BYTES
+    assert 640_000 <= keep < 951_437                      # inside what was read, under what went through
+    assert ro.WARN_BYTES / notes <= keep                  # notes are warned about before they pass the figure
+    assert ro.CANNOT_FIT_BYTES / code <= model_limit      # nothing over the model's limit is sent, even code
+    assert ro.CANNOT_FIT_BYTES / code > keep              # and source code the page calls safe is still sent

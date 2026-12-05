@@ -53,7 +53,7 @@ Size a packet in tokens. Keep it under about 800,000.
 
 - Numbered source code runs at about 2.4 bytes a token: 2.0 MB is safe.
 - Notes, tables and logs run at about 1.7: 1.2 MB is safe.
-- `run_oneshot.py` warns above 1.3 MB and refuses to send a packet above 2.6 MB.
+- `run_oneshot.py` warns above 1.3 MB and refuses to send a packet above 2.4 MB.
 
 An agent holding a big packet should answer in one turn with no tools: any tool call re-reads it all.
 
@@ -66,6 +66,14 @@ python3 "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" <line> "
 ```
 
 Have one-shots hand back `PICK | path | line | exact words | why`, and let a script confirm every pick before a dearer model sees it. Given a live index, `run_chain.py` confirms every pick this way.
+
+A doer with many things to check, granted `Write,Bash`, writes them into one JSON list and asks them all in one run:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/bridge_batch.py" --bridge "<prefetch skill>/scripts/bridge.py" "<index>" asks.json
+```
+
+That is one turn, not one a check. Measured once, in a chain of doers: batching cut a judge's turns from 97 to 33 and the whole run from 502 s to 281 s, though that judge cost more (0.61 dollars against 0.47). The request forms are in its `--help`.
 
 ## How many at once
 
@@ -95,6 +103,7 @@ Every flag, output and exit code: [references/commands.md](references/commands.m
 
 1. **Pack.** Run the prefetch skill first, always: count the folder with `count.py`, then build each agent's packet with the packet script that fits. Cut the work into units that make sense alone: a packet per one-shot, a throwaway project copy per doer. Compute any lookup many agents need once, by script.
 2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back.
+   For a doer, also name the files it must not touch, and when it must stop and report `BLOCKED` instead of guessing: a file it needs is missing, the task clashes with what it must not touch, or it cannot check success. Ask for the report in this shape: status (done, partial or `BLOCKED`), files changed, each check it ran with its last line of output, each decision it took and why, and what is left. Then you check its claims instead of trusting them.
 3. **Fire** with the launcher for the kind, the model, `--jobs` from calibration and a budget per agent.
 4. **Check every answer by script** where one can judge: apply it in a copy and run the test. Take a doer's `.claude` folder out of its copy before the project's own check.
 

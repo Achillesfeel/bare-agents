@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 (5 December 2026)
+
+- **A chain confirms its picks in one process.** `run_chain.py` loads the prefetch bridge once and asks every pick there. Before, it started one process a pick. A bridge that cannot be loaded safely still runs the old way.
+- **New: bridge_batch.py.** A doer writes its checks into one JSON list and asks them all in one run. Measured once in a chain of doers: a judge's turns fell from 97 to 33 and the run from 502 s to 281 s.
+- The skill page says what a doer's report must hold (status, files changed, each check with its last line, decisions, what is left) and when a doer stops with `BLOCKED`.
+- `run_oneshot.py` refuses a packet above 2.4 MB (was 2.6): 1,000,000 tokens at 2.4 bytes a token.
+- 150 offline tests. One wave test no longer depends on which of two threads starts first.
+
 ## 2.1.0 (5 December 2026)
 
 - **New: run_chain.py** runs a chain of one-shots (readers, a script check, a decider), with a reference page and a worked example.

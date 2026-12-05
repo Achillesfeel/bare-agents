@@ -202,3 +202,5 @@ row is not `"ok": true`.
 | 143 or 129 | Doers on Linux or macOS: the launcher got a `kill` or a hang-up, and stopped every worker | Rerun only the unfinished folders |
 
 `run_chain.py` has its own codes: see [chains.md](chains.md). `calibrate.py` exits 0, or 2 for a bad option.
+`bridge_batch.py` exits 0 when every request has its answer, 2 for bad usage or a file that is not JSON,
+and 3 when the live index is not live.
