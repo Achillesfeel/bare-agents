@@ -1,19 +1,17 @@
 ---
 name: bare-agents
-description: "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each: one-shots with no tools (plain or checked-JSON answers), or doers with only the tools you name. Use for a fan-out over many files or folders. Asks first, with the cost, unless you named it."
+description: "Fire bare headless Claude agents, one or many at once, at a few hundred to a few thousand tokens each: one-shots with no tools (plain or checked-JSON answers), or doers with only the tools you name. Use for a fan-out over many files or folders. Starts itself up to 5 dollars a run; above that it needs your typed command."
 ---
 
 # Bare Agents
 
 ## Before you start
 
-If the user typed `/bare-agents` or asked for bare agents by name, go straight on.
+This skill starts headless agents that spend the user's own plan usage, and a wave cannot be called back. It does not ask first. Add up the caps of every agent in the run:
 
-If you chose this skill yourself, ask first with AskUserQuestion: it starts headless agents that spend the user's own plan usage, and a wave cannot be called back. Put the numbers in the question:
-
-- **Run it**: start N agents on MODEL, J at a time. Cap: up to $X each and $Y in all.
-- **Run the light version**: one or two agents on a sample first, then ask again.
-- **Not now**: carry on without it.
+- **5 dollars or less**: show the launch card (how many agents, which model, the cap) and start.
+- **Above 5 dollars**: start only when the user typed the command for this run (`/bare-agents`).
+- **Above 5 dollars, no typed command**: run the light version. Run one or two agents on a sample, then say what the full run would cost.
 
 With nobody to ask (a headless run), go on only when your task names this skill.
 
@@ -44,7 +42,8 @@ A bare agent starts with a one-line system prompt, no MCP servers, none of the u
 | Hunting bugs across projects | Opus or Fable one-shots write a failing test per bug; a script runs them | Keep only what a script reproduced |
 | Fixing known bugs at volume | Haiku doers with `Bash,Read,Write`, a code packet and a project copy each | A hidden test and the project's check judge each fix |
 | Live-testing skills or "it works" claims | Sonnet doers with the skill under test | Doers run the thing; a read-only review does not |
-| Sorting a huge pile of notes | Haiku one-shots read it in packs; a script confirms every pick; Sonnet judges the confirmed; Opus builds the script that acts | Measured once: 28 MB read for about $18, 57 picks confirmed in 0.6 s |
+| Sorting a huge pile of notes | Haiku one-shots read it in packs; a script confirms every pick; Sonnet judges the confirmed; Opus builds the script that acts | Measured once: 28 MB read for about 18 dollars, 57 picks confirmed in 0.6 s |
+| A chain of one-shots across models | `scripts/run_chain.py`: cheap tiers first, a script check between tiers, a decider at the top ([references/chains.md](references/chains.md)) | Measured once: 54 agents in under 7 minutes for 4.92 dollars |
 
 Effort: medium or high for judgement. For a Haiku one-shot that only extracts or lists, use low: 30% faster and 60% cheaper, with 97% of quotes on the named line against 98% at medium.
 
@@ -66,7 +65,7 @@ A summary is not evidence. With the prefetch holder live, a shell checks one fin
 python3 "<prefetch skill>/scripts/bridge.py" "<index>" confirm "<path>" <line> "<quoted words>"
 ```
 
-Have one-shots hand back `PICK | path | line | exact words | why`, and let a script confirm every pick before a dearer model sees it.
+Have one-shots hand back `PICK | path | line | exact words | why`, and let a script confirm every pick before a dearer model sees it. Given a live index, `run_chain.py` confirms every pick this way.
 
 ## How many at once
 
@@ -75,7 +74,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py"                 # the reading
 python3 "${CLAUDE_SKILL_DIR}/scripts/calibrate.py" --volume middle # one number for --jobs (--kind no-tools for one-shots)
 ```
 
-Offer the user **low**, **middle** and **upper**, and use what they pick. Start a new plan at low: the script cannot see the plan's usage limit. One launch runs at most 16 at once (`--jobs` 1-16), and `--volume` never prints more. On a laptop with 16 logical processors: doers 5, 10 and 16; one-shots 6, 16 and 20 (20 split over two launches). Widen or narrow a running doer wave with `--control`.
+It gives three settings: **low**, **middle** and **upper**. Start a new plan at low: the script cannot see the plan's usage limit. Otherwise take the setting from `calibrate.py`. Tell the user your pick and carry on. One launch runs at most 16 at once (`--jobs` 1-16), and `--volume` never prints more. On a laptop with 16 logical processors: doers 5, 10 and 16; one-shots 6, 16 and 20 (20 split over two launches). Widen or narrow a running doer wave with `--control`.
 
 ## Rules for every wave
 
@@ -84,6 +83,7 @@ Offer the user **low**, **middle** and **upper**, and use what they pick. Start 
 - **Tools are granted by name**, so permission checks stay on. Never pass `--dangerously-skip-permissions`.
 - **The user's guard hooks go with every doer.** The launcher prints how many.
 - **Agents spend the user's plan**, on the login `CLAUDE_CONFIG_DIR` names. Say how many, which model and the cap before starting. After a usage limit (exit 11), rerun only the unfinished ones.
+- **A lane for a large run.** The chat that conducts it may open a lane first with prefetch's `lane.py`, and close it after the second run has confirmed. The agents inside do not use it.
 
 Fill in this launch card and show it with the plan:
 
@@ -93,7 +93,7 @@ Fill in this launch card and show it with the plan:
 
 Every flag, output and exit code: [references/commands.md](references/commands.md).
 
-1. **Pack.** Cut the work into units that make sense alone: a packet per one-shot, a throwaway project copy per doer. Compute any lookup many agents need once, by script.
+1. **Pack.** Run the prefetch skill first, always: count the folder with `count.py`, then build each agent's packet with the packet script that fits. Cut the work into units that make sense alone: a packet per one-shot, a throwaway project copy per doer. Compute any lookup many agents need once, by script.
 2. **Write the prompt.** A bare agent cannot ask. Say what the material is, the steps, what a change must keep, and exactly what to hand back.
 3. **Fire** with the launcher for the kind, the model, `--jobs` from calibration and a budget per agent.
 4. **Check every answer by script** where one can judge: apply it in a copy and run the test. Take a doer's `.claude` folder out of its copy before the project's own check.
@@ -104,7 +104,7 @@ A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefe
 
 ## When an agent does not come back
 
-- A timed-out agent reports $0. Its real cost is unknown, not zero.
+- A timed-out agent reports 0 dollars. Its real cost is unknown, not zero.
 - Read its transcript under the login's `projects/` folder before rerunning: the last tool call with no result is what it waited on.
 - Several agents silent at once with no command open points at a usage or rate limit.
 
@@ -113,3 +113,4 @@ A detached orchestrator is one doer with `--tools Bash,Read,Write --skill <prefe
 - [references/commands.md](references/commands.md): every flag, output and exit code, with examples.
 - [references/skilled-agents.md](references/skilled-agents.md): giving a doer skills, the tools each doer needs, sixteen ready-made agents.
 - [references/wide-waves.md](references/wide-waves.md): running the upper setting, and merging what many doers hand back.
+- [references/chains.md](references/chains.md): `run_chain.py`, a chain of one-shots across models with a script check between tiers and a decider at the top.

@@ -12,7 +12,7 @@ the absolute times and the best width do not carry over.
 - **Only for slim agents.** A wide wave is for agents that start small (about 4,000 tokens; that
   run's were 3,900) and spend most of their time on local tools, not the model. There, model time
   was 7 to 12% of an agent's wall time at first, and 45% once the local costs were fixed.
-  For everything else the rule in SKILL.md stands: three or four at a time.
+  For everything else the rule in SKILL.md stands: take the width from `calibrate.py`.
 - **One launch for the whole wave.** The load check runs once per launch. Launching one agent at a
   time ran it 198 times, a median of 36 seconds before each agent started work.
 - **Run only the tests that cover the change.** Running the whole suite 3 to 4 times per agent took

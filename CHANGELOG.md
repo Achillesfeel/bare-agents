@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 (5 December 2026)
+
+- **New: run_chain.py** runs a chain of one-shots (readers, a script check, a decider), with a reference page and a worked example.
+- Prefetch is step 1 of "Run it". The skill starts itself up to 5 dollars a run; above that it needs the owner's typed command.
+- Dollar amounts are written in words: a dollar sign before a digit was swapped for a stray word when the page loaded with arguments.
+
 ## 2.0.0 (4 December 2026)
 
 Back to basics: two kinds of agent, half the code.

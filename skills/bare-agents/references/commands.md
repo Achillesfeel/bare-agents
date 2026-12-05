@@ -164,7 +164,7 @@ for when). The load check then runs once for the wave.
 
 **Example: 40 folders over 6 projects.** Each folder holds `PROJECT.txt`, whose first
 line is its project's name, and one block of work. Sonnet, `Bash,Read,Write`, up to
-$0.60 each ($24 in all), 8 at a time to start, at most 3 per project, 2 seconds
+0.60 dollars each (24 dollars in all), 8 at a time to start, at most 3 per project, 2 seconds
 between starts (set in `wave.json`):
 
 ```bash
@@ -197,5 +197,8 @@ row is not `"ok": true`.
 | 11 | Stopped on a usage, rate or model limit ("You've hit your Fable limit"), by the probe or any agent; no new agent starts after it, finished results are kept | Switch model or wait, then rerun only the unfinished ones |
 | 12 | The load check failed: an agent would load more than its limit before its task (3,000 for one-shots, 12,000 for doers, 15,000 with skills on), or the probe failed for another reason, such as an expired login | Read the probe's error. A login: stop and ask the user. A load: find what reaches agents before running anything |
 | 4 | Doers: a prompt file that cannot be read, or `--per-key` without `--key-file` | Fix the input |
-| 5 | `claude` not on PATH (one-shots and doers). Doers also: a folder missing, or the count not confirmed | Read the message, fix it, run again |
-| 2 | A usage error: a missing or bad option, a missing packet, or (one-shots) an unconfirmed count | Read the message |
+| 5 | `claude` not on PATH (one-shots and doers). Doers also: a folder missing, the count not confirmed, or, with `--skill`, a skill list that cannot be read or lacks a named skill | Read the message, fix it, run again |
+| 2 | A usage error: a missing or bad option, a missing packet, or (one-shots) an unconfirmed count or a prompt file that cannot be read | Read the message |
+| 143 or 129 | Doers on Linux or macOS: the launcher got a `kill` or a hang-up, and stopped every worker | Rerun only the unfinished folders |
+
+`run_chain.py` has its own codes: see [chains.md](chains.md). `calibrate.py` exits 0, or 2 for a bad option.

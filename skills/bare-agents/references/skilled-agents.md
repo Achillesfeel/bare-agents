@@ -56,5 +56,5 @@ A tool you do not name is not there. Start from the smallest row that can do the
 | Grader | `/self-eval` | none | Read-only doer | opus | an honest score for finished work |
 
 Confirmed live: Debugger (sonnet, medium, two skills, five tools: 9,886 tokens at start, 7 turns,
-$0.08; it loaded both skills and proved the fix by putting the bug back). The rest are starting
+0.08 dollars; it loaded both skills and proved the fix by putting the bug back). The rest are starting
 points: confirm each on a real job before relying on it.

@@ -1,7 +1,7 @@
 {
   "name": "bare-agents",
   "displayName": "Datasets Frontier Bare Agents",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Runs stripped-down headless Claude agents, one or many at once, at a fraction of the usual token cost. Use it to fan work out over many files or folders, such as summarising, bug hunting or bulk fixes, and it asks first unless you name it.",
   "author": {
     "name": "Datasets Frontier"
